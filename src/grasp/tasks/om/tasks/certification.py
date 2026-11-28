@@ -210,15 +210,24 @@ def expected_judgments(size: int, params: CertificationParams) -> float:
 
 # ---------------------------------------------------------------- judging
 
+# deprecated
 def format_judged_kgs(
         verify_input: VerifyInput,
         managers: list[KgManager],
         kg_notes: dict[str, list[str]] | None,
-        ) -> str:
+        ) -> str | None:
     """
     Source and target KG for the one-shot prompt: name, description and the
     KG's notes (structural notes), without endpoint, indices or prefixes.
+    Only return a non empty string if there is anything to show apart
+    from KG names and description.
     """
+    notes_by_kg = {
+        kg: (kg_notes or {}).get(kg)
+        for kg in (verify_input.source_kg, verify_input.target_kg)
+        }
+    if not any(notes_by_kg.values()):
+        return None
     parts = []
     for role, kg in (("source", verify_input.source_kg), ("target", verify_input.target_kg)):
         manager, _ = find_manager(managers, kg)
@@ -250,9 +259,11 @@ def run_one_shot(
     task = get_task(VERIFY_TASK, kg_managers, config)
     # setup first: the system information depends on the input (competitors, mode)
     user_message = task.setup(to_task_input(verify_input))
+    kg_notes_section = format_judged_kgs(verify_input, kg_managers, kg_notes)
     system = (
-        task.system_information() + "\n\n"
-        + format_judged_kgs(verify_input, kg_managers, kg_notes)
+        task.system_information() + (
+            "\n\n" + kg_notes_section if kg_notes_section else ""
+            )
         )
     messages = [Message.system(system), Message.user(user_message)]
 

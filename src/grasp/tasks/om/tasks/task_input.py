@@ -22,7 +22,9 @@ ENTITY_MEMBERSHIPS_KEY = "entity_memberships"
 
 
 def managers_by_side(task: GraspTask, source_kg: str, target_kg: str) -> dict[Side, KgManager]:
-    """The KG managers of the source and the target KG, by their names (e.g. from the alignment state)."""
+    """
+    The KG managers of the source and the target KG,
+    by their names (e.g. from the alignment state)."""
     source, _ = find_manager(task.managers, source_kg)  # raises on an unknown KG name
     target, _ = find_manager(task.managers, target_kg)
     return {Side.SOURCE: source, Side.TARGET: target}
@@ -80,7 +82,10 @@ def resolve_entity_memberships(
 def group_names_by_entity(
         entity_memberships: EntityMemberships | None, side: Side
         ) -> dict[IRI, set[str]] | None:
-    """The profile groups of the entities of one side; None without memberships (an EntityDisplay then queries them)."""
+    """
+    The profile groups of the entities of one side;
+    None without memberships (an EntityDisplay then queries them).
+    """
     return None if entity_memberships is None else entity_memberships.group_names_by_entity[side]
 
 

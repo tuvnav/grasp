@@ -573,17 +573,23 @@ class SearchVerifyTask(GraspTask):
                 if entity in display.contexts_by_entity:
                     self.known.update(display.shown_iris(entity))
         unit_input = focused_input(state) if state.variant.presentation == "focused" else clusters_input(state)
-        if not state.variant.profiles:
-            return unit_input
-        return format_display_content(describe_knowledge_graphs(state.entity_displays)) + "\n\n" + unit_input
+        return unit_input
 
     def system_information(self) -> str:
         info = fill_function_name_placeholders(
-            add_equivalence_condition(load_prompt("search_verify_task.txt"), self.config), SearchVerifyFunctionName
+            add_equivalence_condition(
+                load_prompt("search_verify_task.txt"), self.config
+                ),
+            SearchVerifyFunctionName
             )
         task_instructions = load_task_instructions(self.config)
         if task_instructions:
-            info += "\n\n" + format_section("Task-specific instructions", task_instructions)
+            info += "\n\n" + format_section(
+                "Task-specific instructions", task_instructions
+                )
+        if self.state.variant.profiles:
+            info += "\n\n" + format_display_content(describe_knowledge_graphs(
+                self.state.kg_managers, {side: self.state.alignment_state.get_kg_profile(side) for side in SIDES}))
         return info
 
     def rules(self) -> list[str]:

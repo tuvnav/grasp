@@ -7,7 +7,7 @@ from grasp.configs import GraspConfig
 from grasp.manager import KgManager
 from grasp.model import Message
 from grasp.tasks.base import GraspTask
-from grasp.tasks.om.data_models.profile import describe_profile
+from grasp.tasks.om.data_models.profile import KgProfile, describe_profile
 from grasp.tasks.om.data_models.verification import Verdict, VerdictOption, VerifyInput
 from grasp.tasks.om.foundation.configuration import (
     load_task_instructions,
@@ -24,9 +24,8 @@ from grasp.utils import FunctionCallException, format_section
 
 @dataclass
 class VerifyState:
-    source_kg: str
-    target_kg: str
     kg_managers: dict[Side, KgManager]
+    kg_profiles: dict[Side, KgProfile]
     source_iri: IRI
     target_iri: IRI
     entity_displays: dict[Side, EntityDisplay]
@@ -82,7 +81,7 @@ def judge_focus_pair(state: VerifyState, fn_args: dict, function_name: VerifyFun
 @func_reg.register(VerifyFunction.SHOW_ENTITIES)
 def show_entities_of_kg(state: VerifyState, fn_args: dict, known: set[str]) -> str:
     return show_entities(
-        {state.source_kg: state.entity_displays[Side.SOURCE], state.target_kg: state.entity_displays[Side.TARGET]},
+        {state.kg_managers[side].kg: state.entity_displays[side] for side in (Side.SOURCE, Side.TARGET)},
         fn_args, known)
 
 
@@ -359,9 +358,12 @@ def input_instructions(
         ) -> str:
     if not source_entities or not target_entities:
         raise FunctionCallException(
-            "OMVerifyTask needs at least one source entity and at least one target entity."
+            "OMVerifyTask needs at least one source entity and "
+            "at least one target entity."
         )
-    for side, entities_text in ((Side.SOURCE, source_entities), (Side.TARGET, target_entities)):
+    for side, entities_text in (
+            (Side.SOURCE, source_entities), (Side.TARGET, target_entities)
+            ):
         state.entity_displays[side].prefetch(entities_text)
     sections = [
         Section(
@@ -373,30 +375,34 @@ def input_instructions(
             (Side.TARGET, "Target", target_entities),
             )
         ]
-    entities_text = "Consider the following entities:\n\n" + "\n\n".join(
-        format_display_content(section) for section in sections
+    return (
+        "Consider the following entities\n\n" + "\n\n".join(
+            format_display_content(section) for section in sections
         )
-    if not state.profiles:
-        return entities_text
-    return format_display_content(describe_knowledge_graphs(state.entity_displays)) + "\n\n" + entities_text
+        )
 
 
-def describe_knowledge_graph(display: EntityDisplay, side: Side) -> Section:
-    """The knowledge graph of a side with its description and profile (with findings)."""
-    profile = describe_profile(display.kg_profile, findings=True)
+def describe_knowledge_graph(manager: KgManager, kg_profile: KgProfile, side: Side) -> Section:
+    """
+    The knowledge graph of a side with its description and profile (with findings).
+    """
+    profile = describe_profile(kg_profile, findings=True)
     return Section(
-        f"{display.manager.kg} ({side})",
-        [display.manager.description or "", *profile.content],
+        f"{manager.kg} ({side})",
+        [manager.description or "", *profile.content],
         profile.subsections,
         )
 
 
-def describe_knowledge_graphs(entity_displays: dict[Side, EntityDisplay]) -> Section:
-    """Both knowledge graphs with their profiles, for a judge (JudgeVariant.profiles,
-    CandidateJudgeVariant.profiles)."""
+def describe_knowledge_graphs(managers: dict[Side, KgManager], kg_profiles: dict[Side, KgProfile]) -> Section:
+    """
+    Both knowledge graphs with their profiles, for a judge (JudgeVariant.profiles,
+    CandidateJudgeVariant.profiles).
+    """
     return Section(
-        "Knowledge graphs",
-        subsections=[describe_knowledge_graph(entity_displays[side], side) for side in (Side.SOURCE, Side.TARGET)],
+        "Profiles of Knowledge graphs",
+        subsections=[describe_knowledge_graph(managers[side], kg_profiles[side], side)
+                     for side in (Side.SOURCE, Side.TARGET)],
         )
 
 
@@ -406,7 +412,8 @@ class OMVerifyTask(GraspTask):
 
     def system_information(self) -> str:
         prompt = add_equivalence_condition(
-            verify_prompt(self.state.competitors, self.state.agentic, self.config), self.config
+            verify_prompt(self.state.competitors, self.state.agentic, self.config),
+            self.config
             )
 
         task_instructions = load_task_instructions(self.config)
@@ -414,6 +421,11 @@ class OMVerifyTask(GraspTask):
             prompt += "\n\n" + format_section(
                 "Task-specific instructions", task_instructions
                 )
+
+        if self.state.profiles:
+            prompt += "\n\n" + format_display_content(
+                describe_knowledge_graphs(self.state.kg_managers, self.state.kg_profiles)
+            )
 
         return prompt
 
@@ -428,20 +440,19 @@ class OMVerifyTask(GraspTask):
                 f"Input must be a serialized VerifyInput object: {e}"
                 ) from e
 
-        managers = managers_by_side(self, verify_input.source_kg, verify_input.target_kg)
+        managers = managers_by_side(
+            self, verify_input.source_kg, verify_input.target_kg
+            )
+        kg_profiles = {Side.SOURCE: verify_input.source_profile, Side.TARGET: verify_input.target_profile}
         self.state = VerifyState(
-            source_kg=verify_input.source_kg,
-            target_kg=verify_input.target_kg,
             kg_managers=managers,
+            kg_profiles=kg_profiles,
             source_iri=verify_input.source_iri,
             target_iri=verify_input.target_iri,
             entity_displays={
-                Side.SOURCE: EntityDisplay(
-                    managers[Side.SOURCE], verify_input.source_profile,
-                    group_names_by_entity(verify_input.entity_memberships, Side.SOURCE)),
-                Side.TARGET: EntityDisplay(
-                    managers[Side.TARGET], verify_input.target_profile,
-                    group_names_by_entity(verify_input.entity_memberships, Side.TARGET)),
+                side: EntityDisplay(
+                    managers[side], kg_profiles[side], group_names_by_entity(verify_input.entity_memberships, side))
+                for side in (Side.SOURCE, Side.TARGET)
             },
             agentic=verify_input.agentic,
             competitors_by_side=verify_input.competitors,
@@ -481,7 +492,7 @@ class OMVerifyTask(GraspTask):
         return function_definitions(self.verdict_functions(), self.kg_names())
 
     def kg_names(self) -> list[str]:
-        return [self.state.source_kg, self.state.target_kg]
+        return [self.state.kg_managers[side].kg for side in (Side.SOURCE, Side.TARGET)]
 
     def budget_message(self, steps_left: int, final: bool) -> str:
         names = " or ".join(f"'{f.value}'" for f in self.verdict_functions())
