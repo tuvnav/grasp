@@ -51,20 +51,24 @@ from grasp.tasks.om.data_models.verification import (
     SearchVerifyResult,
 )
 from grasp.tasks.om.foundation.configuration import know_before_use, load_task_instructions
-from grasp.tasks.om.foundation.types import IRI, EntityKey, Side
+from grasp.tasks.om.foundation.types import IRI, EntityKey, EntityPairKey, Side
 from grasp.tasks.om.foundation.rendering import Item, Section, SectionContent, format_display_content
 from grasp.tasks.om.foundation.text_normalization import normalization_level_order
 from grasp.tasks.om.kg_operations.entity_rendering import LONG_VIEW, EntityDisplay, clip_value
 from grasp.tasks.om.sparql_access import ensure_known
 from grasp.tasks.om.tasks.function_registry import FunctionRegistry
 from grasp.tasks.om.tasks.judge_functions import SHOW_ENTITIES, show_entities, show_entities_definition
-from grasp.tasks.om.tasks.prompting import add_equivalence_condition, fill_function_name_placeholders, load_prompt
+from grasp.tasks.om.tasks.prompting import (
+    add_equivalence_condition,
+    add_judge_common,
+    fill_function_name_placeholders,
+    load_prompt,
+)
 from grasp.tasks.om.tasks.task_input import group_names_by_entity, managers_by_side
 from grasp.tasks.om.tasks.verify_task import describe_knowledge_graphs
 from grasp.utils import FunctionCallException, format_section
 
 SIDES = (Side.SOURCE, Side.TARGET)
-type EquivalencePair = tuple[IRI, IRI]  # (source entity, target entity)
 NUM_SHOWN_MATCHES_PER_STRATEGY = 3  # matches of one strategy shown per candidate
 STRATEGY_ORDER = ["key", "embedding", "idf_char_3grams", "neighbours"]  # strongest evidence first
 
@@ -86,7 +90,7 @@ class SearchVerifyState:
     know_before_use: bool
     # the entities shown, per side, in the order shown
     presented: dict[Side, list[IRI]] = field(default_factory=dict)
-    equivalences: list[EquivalencePair] = field(default_factory=list)  # set in this run
+    equivalences: list[EntityPairKey] = field(default_factory=list)  # set in this run
     # (side, entity) -> its partition (None: in none), the excluded group it is in (None: in none)
     partition_cache: dict[EntityKey, str | None] = field(default_factory=dict)
     excluded_group_cache: dict[EntityKey, str | None] = field(default_factory=dict)
@@ -96,7 +100,8 @@ class SearchVerifyState:
 
     @property
     def kg_names(self) -> dict[Side, str]:
-        return {side: self.alignment_state.get_kg_profile(side).kg_name for side in SIDES}
+        return {
+            side: self.alignment_state.get_kg_profile(side).kg_name for side in SIDES}
 
 
 func_reg = FunctionRegistry()
@@ -381,7 +386,7 @@ def partition_of(state: SearchVerifyState, side: Side, entity: IRI) -> str | Non
 
 
 def non_competing_reason(
-        state: SearchVerifyState, entity_pair: tuple[IRI, IRI]
+        state: SearchVerifyState, entity_pair: EntityPairKey
         ) -> str | None:
     """
     Why the partitions of the two entities do not compete;
@@ -407,7 +412,7 @@ def non_competing_reason(
         )
 
 
-def format_pair(pair: EquivalencePair) -> str:
+def format_pair(pair: EntityPairKey) -> str:
     return f"'{pair[0]}' = '{pair[1]}'"
 
 
@@ -578,7 +583,7 @@ class SearchVerifyTask(GraspTask):
     def system_information(self) -> str:
         info = fill_function_name_placeholders(
             add_equivalence_condition(
-                load_prompt("search_verify_task.txt"), self.config
+                add_judge_common(load_prompt("search_verify_task.txt")), self.config
                 ),
             SearchVerifyFunctionName
             )

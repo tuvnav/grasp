@@ -6,19 +6,16 @@ ledger (an append-only ledger of the orchestration): proposed (a hint, e.g. a
 pair set by a judge for an entity outside its focus), accepted or rejected
 (by a judge, with a stratum, or later by a conflict resolution or a repair).
 The last accepted or rejected event determines the status; who decided and
-how is in the provenance. Apart from that, the outcome of a judge's search for
-the partner of a focus entity without setting one (no partner, unsure,
-unresolved) is kept per entity, and so is each candidate list a stage showed
-for an entity (its candidates in rank order: shown, not rejected when not
-chosen). The record of an entity is a view computed from all three.
+how is in the provenance. Apart from that, each candidate list a stage showed
+for an entity is kept per entity (its candidates in rank order: shown, not
+rejected when not chosen). The record of an entity is a view computed from
+both.
 """
 from enum import StrEnum
 from typing import Iterable, Literal
-
 from pydantic import BaseModel, ConfigDict
 
-from grasp.tasks.entities import Entity
-from grasp.tasks.om.foundation.types import IRI, EntityKey, Side
+from grasp.tasks.om.foundation.types import IRI, EntityKey, EntityPairKey, Side
 
 
 class Provenance(BaseModel):
@@ -46,7 +43,7 @@ class Equivalence(BaseModel):
     measure: float = 1.0
 
     @property
-    def key(self) -> tuple[IRI, IRI]:
+    def key(self) -> EntityPairKey:
         return (self.entity_source, self.entity_target)
 
     def mentioned_entities(self) -> frozenset[EntityKey]:
@@ -68,7 +65,7 @@ class Equivalence(BaseModel):
 
 
 # per side: entity -> the equivalences (witnesses) it takes part in
-type ExistingEquivalences = dict[Side, dict[IRI, list[tuple[IRI, IRI]]]]
+type ExistingEquivalences = dict[Side, dict[IRI, list[EntityPairKey]]]
 
 
 def build_existing_equivalences_index(equivalences: Iterable[Equivalence]) -> ExistingEquivalences:
@@ -111,26 +108,6 @@ class EquivalenceEvent(BaseModel):
     provenance: Provenance
 
 
-class PartnerSearchOutcomeKind(StrEnum):
-    NO_PARTNER = "no_partner"    # there is no partner in the other KG
-    UNSURE = "unsure"            # the judge could not decide
-    UNRESOLVED = "unresolved"    # the run ended without an outcome (e.g. step budget)
-
-
-class PartnerSearchOutcome(BaseModel):
-    """
-    The outcome of a judge's search for the partner of a focus entity, when
-    it set none. A partner found later (an accepted equivalence) takes
-    precedence; the outcome stays as history.
-    """
-    model_config = ConfigDict(extra="forbid", frozen=True)
-    sequence: int
-    side: Side
-    entity: IRI
-    outcome: PartnerSearchOutcomeKind
-    provenance: Provenance
-
-
 class CandidateListEvent(BaseModel):
     """
     The candidate list a stage showed for an entity (to a judge), its
@@ -149,16 +126,14 @@ type CandidateStatus = Literal["open", "accepted", "rejected"]
 
 class EntityRecord(BaseModel):
     """
-    The record of an entity: all events of equivalences it is part of, the
-    outcomes of searches for its partner and the candidate lists shown for
-    it, in the order of the ledger. A view, computed from the ledger
+    The record of an entity: all events of equivalences it is part of and the
+    candidate lists shown for it, in the order of the ledger. A view, computed from the ledger
     (EntityRecord.of); never stored as a source.
     """
     model_config = ConfigDict(extra="forbid", frozen=True)
     side: Side
     entity: IRI
     equivalence_events: list[EquivalenceEvent]
-    partner_search_outcomes: list[PartnerSearchOutcome]
     candidate_lists: list[CandidateListEvent] = []
 
     @classmethod
@@ -167,13 +142,12 @@ class EntityRecord(BaseModel):
             side: Side,
             entity: IRI,
             equivalence_events: list[EquivalenceEvent],
-            partner_search_outcomes: list[PartnerSearchOutcome],
             candidate_lists: Iterable[CandidateListEvent] = ()
             ) -> "EntityRecord":
         """The record of the entity from all events (of any entities)."""
         entity_key = (Side(side), entity)
 
-        def own[E: PartnerSearchOutcome | CandidateListEvent](events: Iterable[E]) -> list[E]:
+        def own(events: Iterable[CandidateListEvent]) -> list[CandidateListEvent]:
             return sorted(
                 (event for event in events if (Side(event.side), event.entity) == entity_key),
                 key=lambda event: event.sequence
@@ -187,7 +161,6 @@ class EntityRecord(BaseModel):
                  if entity_key in event.equivalence.mentioned_entities()),
                 key=lambda event: event.sequence
                 ),
-            partner_search_outcomes=own(partner_search_outcomes),
             candidate_lists=own(candidate_lists)
             )
 
@@ -239,13 +212,12 @@ class EntityRecord(BaseModel):
                 listings.setdefault(candidate, []).append((candidate_list, rank))
         return listings
 
-    @property
-    def latest_partner_search_outcome(self) -> PartnerSearchOutcome | None:
-        return self.partner_search_outcomes[-1] if self.partner_search_outcomes else None
-
 
 def status_after(current: CandidateStatus, kind: EquivalenceEventKind) -> CandidateStatus:
-    """The status of an equivalence after an event of this kind (proposed keeps it)."""
+    """
+    The status of an equivalence after an event of this kind
+    (proposed keeps it).
+    """
     if kind == EquivalenceEventKind.ACCEPTED:
         return "accepted"
     if kind == EquivalenceEventKind.REJECTED:
@@ -259,4 +231,3 @@ def status_of_history(history: list[EquivalenceEvent]) -> CandidateStatus:
     for event in history:
         status = status_after(status, event.kind)
     return status
-

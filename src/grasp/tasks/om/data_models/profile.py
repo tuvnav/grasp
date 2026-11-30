@@ -67,7 +67,6 @@ STAGES = list(Stage)  # in pipeline order
 class RelationAlgebra(BaseModel):
     symmetric: bool = False
     transitive: bool = False
-    inverse_of: str | None = None
 
 
 def without_enclosing_braces(pattern: str) -> str:
@@ -421,7 +420,6 @@ class RelationProperties(BaseModel):
     kind: StructureRelationKind
     symmetric: bool = False
     transitive: bool = False
-    inverse_of: str | None = None
     # provenance, not part of the definition: equal
     # properties set by different stages are one element
     source: Literal["default", "declared", "llm"] = Field(
@@ -704,14 +702,6 @@ def check_structure_relations(relations: list[StructureRelation]) -> list[str]:
         if relation.name in by_name:
             problems.append(f"duplicate structure relation name {relation.name}")
         by_name[relation.name] = relation
-    for relation in relations:
-        if relation.inverse_of is None:
-            continue
-        inverse = by_name.get(relation.inverse_of)
-        if inverse is None:
-            problems.append(f"{relation.name}: inverse_of names no structure relation ({relation.inverse_of})")
-        elif inverse.inverse_of not in (None, relation.name):
-            problems.append(f"{relation.name} is inverse_of {inverse.name}, but {inverse.name} is inverse_of {inverse.inverse_of}")
     return problems
 
 
@@ -990,8 +980,6 @@ def describe_structure_relation_heading(relation: StructureRelation) -> str:
         property_name for property_name in ("transitive", "symmetric")
         if getattr(relation, property_name)
         ]
-    if relation.inverse_of:
-        algebra_description.append(f"inverse of {relation.inverse_of}")
     algebra = "; " + ", ".join(algebra_description) if algebra_description else ""
     return f"'{relation.name}' ({relation.kind.value}: {RELATION_READINGS[relation.kind]}{algebra})"
 

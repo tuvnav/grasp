@@ -14,5 +14,9 @@ What the roles are used for (set them by their consequences):
   - other: shown and used as neighbours, no logical consequences.
   - transitive: chains are followed (A below B below C, so A below C); set it only if it holds (skos:broader is not transitive).
   - symmetric: both directions mean the same.
-  - inverse_of: only for two relations that cannot be written as one with ^.
+  
+  One relation per meaning, read from the specific to the general entity. If the knowledge graph states a relation in both directions, put both predicates into this one relation and write the reverse one with ^:
+    - broader: ?s skos:broader ?o, ?s ^skos:narrower ?o    (A broader B and B narrower A both read: A broader B)
+    - part_of: ?s partOf ?o, ?s ^hasPart ?o    (A partOf B and B hasPart A both read: A part_of B)
+  Predicates declared inverse with owl:inverseOf are such pairs; in other knowledge graphs, look for them in the data. Never set a second relation for the reverse direction (no has_part next to part_of), and never a reversed copy for a partition or group on the ?o side: the one relation already covers both.
   A relation with the wrong kind costs both ways: a loose "related to" as subsumption creates a false hierarchy and false conflicts; a real hierarchy left as other loses the propagation over the hierarchy and the logical checks.

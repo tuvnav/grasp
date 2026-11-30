@@ -8,8 +8,8 @@ Order (select_<...>_candidates):
     1. per entity, on both sides: whole tie groups that fit into top_k
     2. mutual: candidates that have the entity in their own selection too
     3. per entity: the unique candidate (the anchor rule: alone in front, seen
-       from both sides), then the optional filters selection.unique and
-       selection.mutual
+       from both sides), then the optional filters selection.unique_only and
+       selection.mutual_only
 """
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
@@ -21,7 +21,7 @@ from typing import Literal
 from grasp.tasks.om.data_models.candidates import (
     Anchor, AnchorMerge, AnchorSpecificity, AnchorStageResult, CandidateRankIndex, FamilyRoundOutcome, CandidateStrategyKind, EnsembleEvaluation, Generator, KeyCandidate, KeyEntityPair, KeyMatch, KeyMatchSignal, KeyStrategy, Match, MatchSignal, MergedCandidates, NeighbourMatch, NeighbourStrategy, NeighboursMatchSignal, PairSignalIndex, ParetoIndex, RunEnsemble, RunSignalInfos, SelectedCandidates, Selection,
     EntityCandidates,
-    Candidate, CandidateStrategy, StrategyResult, StrategySignals, Stratum, VectorCandidate, VectorMatch, VectorMatchSignal, VectorStrategy, VennIndex,
+    Candidate, CandidateStrategy, StrategyResult, StrategySignals, Stratum, VectorCandidate, VectorMatch, VectorMatchSignal, VectorStrategy, VennIndex, group_name_from_group_ref,
 
     )
 from grasp.tasks.om.data_models.verification import (
@@ -29,7 +29,7 @@ from grasp.tasks.om.data_models.verification import (
     UnitJudgment,
 )
 from grasp.tasks.om.foundation.text_normalization import EXTENDED_LEVELS, NormalizationLevel, normalization_level_order, words
-from grasp.tasks.om.foundation.types import IRI, SIDES, EntityKey, Side
+from grasp.tasks.om.foundation.types import IRI, SIDES, EntityKey, EntityPairKey, Side
 
 
 def select_tie_rank_groups(
@@ -100,11 +100,9 @@ def find_alone_candidate(
     if not tie_groups or len(tie_groups[0]) != 1:
         return None
     candidate = tie_groups[0][0]
-    rival_at_this_rank_or_better = any(
-        count > 0 and rank <= candidate.rank_key
-        for rank, count in entity_candidates.num_counterparts_outside_population_by_rank.items()
-        )
-    return None if rival_at_this_rank_or_better else candidate.candidate_entity
+    if entity_candidates.num_counterparts_outside_population_up_to_rank(candidate.rank_key) > 0:
+        return None
+    return candidate.candidate_entity
 
 
 def filter_tie_groups(
@@ -167,9 +165,9 @@ def select_candidates(
         unique_candidate = (alone_candidate if alone_candidate is not None
                             and alone_by_entity.get((Side.other_side(side), alone_candidate)) == entity else None)
         # then the optional filters
-        if selection.unique:
+        if selection.unique_only:
             tie_groups = filter_tie_groups(tie_groups, frozenset({unique_candidate} if unique_candidate else ()))
-        elif selection.mutual:
+        elif selection.mutual_only:
             tie_groups = filter_tie_groups(tie_groups, mutual_candidates)
         selected_by_entity[entity_key] = SelectedCandidates(
             collected=collected_by_entity[entity_key],
@@ -431,6 +429,24 @@ def family_strength(
     return "one_type"
 
 
+def anchor_stratum_strength_order(
+        stratum: Stratum, value_family_by_run_name: dict[str, str]
+        ) -> tuple:
+    """
+    Strongest first: more value families (independent evidence), then not
+    head, not extended, then larger.
+    """
+    num_value_families = len(
+        {value_family_by_run_name[name] for name in stratum.families}
+        )
+    return (
+        -num_value_families,
+        "head" in stratum.label,
+        "extended" in stratum.label,
+        -len(stratum.pairs)
+        )
+
+
 # the strengths of family_strength in words, for the LLM
 STRENGTH_DESCRIPTIONS = {
     "exact": "exact matches",
@@ -453,7 +469,7 @@ def build_venn_index(
     """
 
     venn_index: VennIndex = {}
-    entity_pairs: set[tuple[IRI, IRI]] = set()
+    entity_pairs: set[EntityPairKey] = set()
 
     for (side, entity), pareto_layers in pareto_index.items():
         for layer in pareto_layers:
@@ -584,7 +600,7 @@ def only_best_candidate(layers: list[list[list[IRI]]]) -> IRI | None:
 
 def to_source_target_pair(
         side: Side, entity: IRI, candidate: IRI
-        ) -> tuple[IRI, IRI]:
+        ) -> EntityPairKey:
     """
     (source IRI, target IRI) of an entity of the side and its candidate.
     """
@@ -611,7 +627,7 @@ def evaluate_merged_candidates(
     if evaluable is None:
         return None
     cell_by_pair = {pair: cell for cell, pairs in merged.venn_index.items() for pair in pairs}
-    pairs_by_cell: dict[frozenset[str], list[tuple[IRI, IRI]]] = {}
+    pairs_by_cell: dict[frozenset[str], list[EntityPairKey]] = {}
     list_length_counter: Counter[str] = Counter()
     too_ambiguous: list[IRI] = []
     num_with_list = 0
@@ -670,8 +686,54 @@ def strata_of(venn_index: VennIndex) -> list[Stratum]:
         )
 
 
-def families_of_values(
+def run_names(
+        run_ensemble: RunEnsemble,
+        runs: dict[str, tuple[Generator, StrategyResult]]
+) -> dict[str, str]:
+    """
+    A readable name of each run of an anchor ensemble: its values
+    (families_of_values) and its population, in parentheses, so that the
+    names stay readable when a stratum name joins them with '+', e.g.
+    '(names on characters~person)'; runs of the same name get their run id
+    appended: '(names on rest, run-3)'. '+' and '/' separate the
+    run names and the label in a stratum name (Stratum.name): group names
+    have them replaced.
+    """
+    family_by_run = families_of_values(run_ensemble, runs)
+    name_by_run_id: dict[str, str] = {}
+    for run_id in run_ensemble.run_ids():
+        population = runs[run_id][0].population
+        source_groups, target_groups = (
+            ", ".join(sorted(
+                group_name_from_group_ref(group_ref).replace("+", "&").replace("/", "|") for group_ref in group_refs))
+            for group_refs in (
+                population.source_group_refs, population.target_group_refs
+                )
+            )
+        groups = source_groups if source_groups == target_groups else f"{source_groups}~{target_groups}"
+        name_by_run_id[run_id] = f"{family_by_run[run_id]} on {groups}"
+
+    repeated_names = {
+        name for name in name_by_run_id.values()
+        if list(name_by_run_id.values()).count(name) > 1
+        }
+    return {
+        run_id: f"({name}, {run_id})" if name in repeated_names else f"({name})"
+        for run_id, name in name_by_run_id.items()
+        }
+
+
+def value_family_by_run_name(
         run_ensemble: RunEnsemble, runs: dict[str, tuple[Generator, StrategyResult]]
+        ) -> dict[str, str]:
+    """The value family (families_of_values) of each run of an anchor ensemble, by its name (run_names)."""
+    family_by_run = families_of_values(run_ensemble, runs)
+    return {name: family_by_run[run_id] for run_id, name in run_names(run_ensemble, runs).items()}
+
+
+def families_of_values(
+        run_ensemble: RunEnsemble,
+        runs: dict[str, tuple[Generator, StrategyResult]]
         ) -> dict[str, str]:
     """
     The family of each run by its values: runs on the same value projection
@@ -734,7 +796,7 @@ def build_verification_strata(
     return strata_of(merged_candidates.venn_index)
 
 
-def families_by_pair(venn_index: VennIndex) -> dict[tuple[IRI, IRI], frozenset[str]]:
+def families_by_pair(venn_index: VennIndex) -> dict[EntityPairKey, frozenset[str]]:
     """
     The Venn cell (run families) of each pair of the cut lists.
     """
@@ -860,7 +922,9 @@ def lexical_information_content(extensions: int, num_wordsets: int) -> float:
     return 1 - math.log(extensions + 1) / math.log(num_wordsets)
 
 
-def extension_counter(wordsets: frozenset[frozenset[str]]) -> Callable[[frozenset[str]], int]:
+def extension_counter(
+        wordsets: frozenset[frozenset[str]]
+        ) -> Callable[[frozenset[str]], int]:
     """
     Counts the word sets that properly extend a given one
     ({paper} by {poster, paper}).
@@ -904,9 +968,9 @@ def anchor_wordset(
 
 def unique_key_candidates(
         result: StrategyResult
-        ) -> dict[tuple[IRI, IRI], KeyCandidate]:
+        ) -> dict[EntityPairKey, KeyCandidate]:
     """The unique pairs of a key run (the anchor rule), with the source entity's candidate."""
-    pairs: dict[tuple[IRI, IRI], KeyCandidate] = {}
+    pairs: dict[EntityPairKey, KeyCandidate] = {}
     for (side, entity), selected in result.selected.items():
         if side != Side.SOURCE or selected.unique_candidate is None:
             continue
@@ -921,30 +985,33 @@ def unique_key_candidates(
 type RunAnchor = tuple[str, NormalizationLevel, AnchorSpecificity, float | None]
 
 
-def run_anchors(family: str, generator: Generator, result: StrategyResult) -> dict[tuple[IRI, IRI], RunAnchor]:
+def run_anchors(run_name: str, generator: Generator, result: StrategyResult) -> dict[EntityPairKey, RunAnchor]:
     """
     The anchors of one key run with their level,
     specificity and information content.
     """
     counters = None
     if compares_names(generator) and result.value_wordsets is not None:
-        counters = {side: (extension_counter(result.value_wordsets[side]), len(result.value_wordsets[side]))
-                    for side in SIDES}
-    anchors: dict[tuple[IRI, IRI], RunAnchor] = {}
+        counters = {
+            side: (extension_counter(result.value_wordsets[side]),
+                   len(result.value_wordsets[side]))
+            for side in SIDES
+            }
+    anchors: dict[EntityPairKey, RunAnchor] = {}
     for pair, candidate in unique_key_candidates(result).items():
         level = candidate.finest_unique_level or candidate.entity_pair.finest_normalization_level()
         if counters is None:
-            anchors[pair] = (family, level, AnchorSpecificity.NOT_APPLICABLE, None)
+            anchors[pair] = (run_name, level, AnchorSpecificity.NOT_APPLICABLE, None)
             continue
         wordset = anchor_wordset(candidate.entity_pair, level)
         extensions = {side: counters[side][0](wordset) for side in SIDES}
         specificity = AnchorSpecificity.HEAD if any(extensions.values()) else AnchorSpecificity.SPECIFIC
         information_content = min(lexical_information_content(extensions[side], counters[side][1]) for side in SIDES)
-        anchors[pair] = (family, level, specificity, information_content)
+        anchors[pair] = (run_name, level, specificity, information_content)
     return anchors
 
 
-def merge_run_anchors(pair: tuple[IRI, IRI], found: list[RunAnchor]) -> Anchor:
+def merge_run_anchors(pair: EntityPairKey, found: list[RunAnchor]) -> Anchor:
     """
     One anchor from the runs that found it: the finest level; head if one run
     sees a head, specific if one sees it specific, else not applicable.
@@ -959,23 +1026,26 @@ def merge_run_anchors(pair: tuple[IRI, IRI], found: list[RunAnchor]) -> Anchor:
         specificity = AnchorSpecificity.NOT_APPLICABLE
     return Anchor(
         source_entity=pair[0], target_entity=pair[1],
-        families=frozenset(family for family, _, _, _ in found),
+        runs=frozenset(run_name for run_name, _, _, _ in found),
         normalization_level=min((level for _, level, _, _ in found), key=normalization_level_order),
         specificity=specificity,
         information_content=min(information_contents) if information_contents else None,
     )
 
 
-def merge_anchors(run_ensemble: RunEnsemble, runs: dict[str, tuple[Generator, StrategyResult]]) -> AnchorMerge:
+def merge_anchors(
+        run_ensemble: RunEnsemble,
+        runs: dict[str, tuple[Generator, StrategyResult]]
+        ) -> AnchorMerge:
     """
     The anchors of an ensemble of key runs: the unique pairs of every run,
     merged; pairs whose entity has another partner in another run are conflicts.
     """
-    family_by_run = {run.run_id: run.family or run.run_id for run in run_ensemble.runs}
-    found: dict[tuple[IRI, IRI], list[RunAnchor]] = defaultdict(list)
+    name_by_run = run_names(run_ensemble, runs)
+    found: dict[EntityPairKey, list[RunAnchor]] = defaultdict(list)
     for run_id in run_ensemble.run_ids():
         generator, result = runs[run_id]
-        for pair, run_anchor in run_anchors(family_by_run[run_id], generator, result).items():
+        for pair, run_anchor in run_anchors(name_by_run[run_id], generator, result).items():
             found[pair].append(run_anchor)
 
     partners: dict[EntityKey, set[IRI]] = defaultdict(set)
@@ -986,7 +1056,7 @@ def merge_anchors(run_ensemble: RunEnsemble, runs: dict[str, tuple[Generator, St
     anchors, conflicts = [], []
     for pair, run_anchors_of_pair in sorted(found.items()):
         if len(partners[(Side.SOURCE, pair[0])]) > 1 or len(partners[(Side.TARGET, pair[1])]) > 1:
-            conflicts.append((*pair, frozenset(family for family, _, _, _ in run_anchors_of_pair)))
+            conflicts.append((*pair, frozenset(run_name for run_name, _, _, _ in run_anchors_of_pair)))
         else:
             anchors.append(merge_run_anchors(pair, run_anchors_of_pair))
     return AnchorMerge(anchors=anchors, conflicts=conflicts)
@@ -1005,15 +1075,15 @@ def anchor_stratum_label(anchor: Anchor) -> str:
 
 def get_anchor_strata(anchor_merge: AnchorMerge) -> list[Stratum]:
     """
-    The anchors in certification strata: by the families that found them, and
-    by head/specific and extended.
+    The anchors in certification strata: by the runs that found them (their
+    names, run_names), and by head/specific and extended.
     """
-    pairs_by_stratum: dict[tuple[frozenset[str], str], list[tuple[IRI, IRI]]] = defaultdict(list)
+    pairs_by_stratum: dict[tuple[frozenset[str], str], list[EntityPairKey]] = defaultdict(list)
     for anchor in anchor_merge.anchors:
-        pairs_by_stratum[(anchor.families, anchor_stratum_label(anchor))].append(anchor.pair)
+        pairs_by_stratum[(anchor.runs, anchor_stratum_label(anchor))].append(anchor.pair)
     return [
-        Stratum(families=families, pairs=sorted(pairs), label=label)
-        for (families, label), pairs in sorted(pairs_by_stratum.items(), key=lambda item: (sorted(item[0][0]), item[0][1]))
+        Stratum(families=runs, pairs=sorted(pairs), label=label)
+        for (runs, label), pairs in sorted(pairs_by_stratum.items(), key=lambda item: (sorted(item[0][0]), item[0][1]))
         ]
 
 
@@ -1106,48 +1176,61 @@ def run_signal_infos(
 
 # --- the strategy history: per family and round, what it contributed and how it fared ---
 
-def new_outcome(family: str, strategy_types: set[str], stage: str, round_number: int) -> FamilyRoundOutcome:
+def new_outcome(
+        family: str, strategy_types: set[str], stage: str, round_number: int
+        ) -> FamilyRoundOutcome:
     return FamilyRoundOutcome(
         family=family, strategy_types=sorted(strategy_types), stage=stage, round=round_number,
-        pairs_by_strength={}, pairs_of_this_family_only=0, checked=0, rejected=0,
+        num_pairs_by_strength={}, num_pairs_of_this_family_only=0, checked=0, rejected=0,
         )
 
 
 def add_pairs(outcome: FamilyRoundOutcome, strength: str, number: int, of_this_family_only: bool) -> None:
-    outcome.pairs_by_strength[strength] = outcome.pairs_by_strength.get(strength, 0) + number
+    outcome.num_pairs_by_strength[strength] = outcome.num_pairs_by_strength.get(strength, 0) + number
     if of_this_family_only:
-        outcome.pairs_of_this_family_only += number
+        outcome.num_pairs_of_this_family_only += number
 
 
 def sorted_by_pairs(outcomes: Iterable[FamilyRoundOutcome]) -> list[FamilyRoundOutcome]:
-    return sorted(outcomes, key=lambda outcome: (-sum(outcome.pairs_by_strength.values()), outcome.family))
+    return sorted(outcomes, key=lambda outcome: (-sum(outcome.num_pairs_by_strength.values()), outcome.family))
 
 
 def anchor_round_outcomes(
-        round_number: int, anchor_stage_result: AnchorStageResult, certification_result: CertificationResult
+        round_number: int,
+        anchor_stage_result: AnchorStageResult,
+        certification_result: CertificationResult
         ) -> list[FamilyRoundOutcome]:
     """
     Per strategy family of an anchor round: the anchors of its certification
     strata (all exact, but on a coarse normalization level: one_type), those
     of strata it alone found, and the verdicts the stop rule counted. The
-    families follow the rule of the candidate stage (join_families: one per
-    value source), whatever the anchor stage named; a stratum of several
-    families counts for each.
+    families are the value families of the runs (families_of_values, the rule
+    of the candidate stage); a stratum (named by its runs, run_names) of
+    several families counts for each.
     """
     ensemble = anchor_stage_result.run_ensemble
     if ensemble is None:
         return []
-    generators = {run_id: (tried_run.generator, None) for run_id, tried_run in anchor_stage_result.runs.items()}
-    joined = join_families(ensemble, generators)
-    value_family_by_anchor_family = {run.family_name: joined.family(run.run_id) for run in ensemble.runs}
+    generators = {
+        run_id: (tried_run.generator, None)
+        for run_id, tried_run in anchor_stage_result.runs.items()
+        }
+    family_by_run = families_of_values(ensemble, generators)
+    family_by_run_name = value_family_by_run_name(ensemble, generators)
     outcomes: dict[str, FamilyRoundOutcome] = {}
-    for family in set(value_family_by_anchor_family.values()):
-        strategy_types = {strategy_type(generators[run.run_id][0].strategy) for run in joined.runs if run.family == family}
-        outcomes[family] = new_outcome(family, strategy_types, "anchors", round_number)
+    for family in set(family_by_run.values()):
+        strategy_types = {
+            strategy_type(generators[run_id][0].strategy)
+            for run_id, family_of_run in family_by_run.items()
+            if family_of_run == family
+            }
+        outcomes[family] = new_outcome(
+            family, strategy_types, "anchors", round_number
+            )
     for stratum in certification_result.strata:
         decision = stratum.decision
-        anchor_families, _, label = decision.stratum.partition("/")
-        families = {value_family_by_anchor_family[name] for name in anchor_families.split("+")}
+        stratum_run_names, _, label = decision.stratum.partition("/")
+        families = {family_by_run_name[name] for name in stratum_run_names.split("+")}
         strength = "one_type" if "extended" in label else "exact"
         for family in families:
             outcome = outcomes[family]

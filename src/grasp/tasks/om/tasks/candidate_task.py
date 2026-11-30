@@ -98,7 +98,7 @@ from grasp.tasks.om.foundation.text_normalization import (
     words,
 )
 from grasp.tasks.om.foundation.text_vectors import Vectorizer
-from grasp.tasks.om.foundation.types import IRI, SIDES, Side
+from grasp.tasks.om.foundation.types import IRI, SIDES, EntityKey, EntityPairKey, Side
 from grasp.tasks.om.kg_operations.candidate_selection import (
     NAME_ROLES, STRENGTH_DESCRIPTIONS, strategy_type, compares_names, evaluate_merged_candidates, filter_informative_matches, flatten_layers, join_families,
     merge_candidate_runs,
@@ -143,6 +143,10 @@ from grasp.utils import FunctionCallException, format_section
 from pydantic import ValidationError
 
 
+CANDIDATE_BUDGET_PER_ENTITY = 30
+MAX_CANDIDATES_IN_FIRST_PARETO_SUBLAYER = 30
+
+
 def check_value_pattern_source(
         value_pattern_source: ValuePatternSource, kg_profile: KgProfile
         ):
@@ -154,7 +158,7 @@ def check_value_pattern_source(
     Checked before querying, for a message the LLM can act on.
     """
     if not isinstance(value_pattern_source, str):
-        return  # an own pattern
+        return  # an own predicate pattern
 
     patterns, errors = [], []
     for roles in kg_profile.get_effective_roles_of_all_groups():
@@ -172,11 +176,8 @@ def check_value_pattern_source(
     if all(pattern is None for pattern in patterns):
         raise FunctionCallException(
             f"{kg_profile.kg_name}: {value_pattern_source!r} gives no values: a role in it is set neither "
-            "KG-wide nor in a group of the profile, or the profile has no structure relation of a kind in it")
-
-
-CANDIDATE_BUDGET_PER_ENTITY = 30
-MAX_CANDIDATES_IN_FIRST_PARETO_SUBLAYER = 30
+            "KG-wide nor in a group of the profile, or the profile has no structure relation of a kind in it"
+            )
 
 
 def no_values_error(side: Side) -> ValueError:
@@ -225,7 +226,7 @@ def get_key_candidates(
         max_entity_pairs_per_bucket: int | None = None,
         entity_sample: EntitySample | None = None,
         ) -> tuple[
-            dict[tuple[Side, IRI], EntityCandidates], list[KeyHub], list[tuple[IRI, IRI]],
+            dict[EntityKey, EntityCandidates], list[KeyHub], list[EntityPairKey],
             dict[Side, frozenset[frozenset[str]]],
             dict[Side, list[tuple[str, str, str]]] | None
         ]:
@@ -311,7 +312,7 @@ def get_key_candidates(
     # non-competing counterparts; and the equivalences found again
     existing_equivalences = alignment_state.existing_equivalences_by_entity()
 
-    rival_keys: set[tuple[IRI, IRI]] = set()
+    rival_keys: set[EntityPairKey] = set()
     if retrieve_all_name_roles:
         entity_pairs, rival_keys = split_name_key_runs(
             entity_pairs, {
@@ -361,9 +362,9 @@ def get_vector_candidates(
         neighbours_per_text: int = 50,
         entity_sample: EntitySample | None = None,
         ) -> tuple[
-            dict[tuple[Side, IRI], EntityCandidates],
+            dict[EntityKey, EntityCandidates],
             list[VectorHub],
-            list[tuple[IRI, IRI]],
+            list[EntityPairKey],
             list[float],
         ]:
     """
@@ -448,7 +449,7 @@ def get_neighbour_candidates(
         group_names_by_entity_by_side: dict[Side, dict[IRI, set[str]]],
         max_entity_pairs_per_bucket: int | None = None,
         entity_sample: EntitySample | None = None,
-        ) -> tuple[dict[tuple[Side, IRI], EntityCandidates], list[NeighbourHub], list[tuple[IRI, IRI]]]:
+        ) -> tuple[dict[EntityKey, EntityCandidates], list[NeighbourHub], list[EntityPairKey]]:
     """
     The candidates of a neighbour strategy for every entity in its population,
     on both sides, and the witnesses whose entities would give too many entity
@@ -681,7 +682,10 @@ def run_full_ensemble(
     return merge_candidate_runs(
         run_ensemble,
         strategy_results_by_run,
-        {run_id: strategy_type(generators_by_run[run_id].strategy) for run_id in run_ensemble.run_ids()},
+        {
+            run_id: strategy_type(generators_by_run[run_id].strategy)
+            for run_id in run_ensemble.run_ids()
+            },
         CANDIDATE_BUDGET_PER_ENTITY,
         MAX_CANDIDATES_IN_FIRST_PARETO_SUBLAYER
         )
@@ -794,18 +798,26 @@ def reselect_result(
 def reselect(state: CandidateTaskState, fn_args: dict) -> str:
     run_id = fn_args.get("run_id")
     if run_id not in state.runs:
-        raise FunctionCallException(f"Unknown run_id {run_id!r}; existing runs: {list(state.runs)}")
+        raise FunctionCallException(
+            f"Unknown run_id {run_id!r}; existing runs: {list(state.runs)}"
+            )
     try:
         selection = Selection(**fn_args.get("selection", {}))
     except ValidationError as error:
-        raise FunctionCallException(f"Invalid selection object: {format_validation_error(error)}") from error
+        raise FunctionCallException(
+            f"Invalid selection object: {format_validation_error(error)}"
+            ) from error
 
     generator, result = state.runs[run_id]
     try:
         # validated: e.g. min_cosine only for a vector strategy
-        new_generator = Generator(population=generator.population, strategy=generator.strategy, selection=selection)
+        new_generator = Generator(
+            population=generator.population, strategy=generator.strategy, selection=selection
+            )
     except ValidationError as error:
-        raise FunctionCallException(f"Invalid selection object: {format_validation_error(error)}") from error
+        raise FunctionCallException(
+            f"Invalid selection object: {format_validation_error(error)}"
+            ) from error
     new_result = reselect_result(result, selection)
     new_run_id = state.add_run(new_generator, new_result)
 
@@ -826,10 +838,16 @@ def parse_run_ensemble(state: CandidateTaskState, runs: Any) -> RunEnsemble:
     try:
         run_ensemble = RunEnsemble.model_validate({"runs": runs})
     except ValidationError as error:
-        raise FunctionCallException(f"Invalid runs: {format_validation_error(error)}") from error
-    unknown_run_ids = [run_id for run_id in run_ensemble.run_ids() if run_id not in state.runs]
+        raise FunctionCallException(
+            f"Invalid runs: {format_validation_error(error)}"
+            ) from error
+    unknown_run_ids = [
+        run_id for run_id in run_ensemble.run_ids() if run_id not in state.runs
+        ]
     if unknown_run_ids:
-        raise FunctionCallException(f"Unknown run ids {unknown_run_ids}; existing runs: {list(state.runs)}")
+        raise FunctionCallException(
+            f"Unknown run ids {unknown_run_ids}; existing runs: {list(state.runs)}"
+            )
     return run_ensemble
 
 
@@ -1017,7 +1035,7 @@ def best_cosines(result: StrategyResult, side: Side) -> list[float]:
     """The cosine of each entity's best candidate on one side, before min_cosine."""
     return [
         max(
-            candidate.entity_pair.best_cosine() 
+            candidate.entity_pair.best_cosine()
             for candidate in entity_candidates.candidates
             )
         for (candidate_side, _), entity_candidates in result.collected.items()
@@ -1301,7 +1319,7 @@ def shown_entities(
     """
     entities_by_side: dict[Side, set[IRI]] = {side: set() for side in SIDES}
 
-    def add_witness(witness: tuple[IRI, IRI]) -> None:
+    def add_witness(witness: EntityPairKey) -> None:
         entities_by_side[Side.SOURCE].add(witness[0])
         entities_by_side[Side.TARGET].add(witness[1])
 
@@ -1566,7 +1584,7 @@ def count_group_entities(
     entity in several groups counts in each).
     """
     group_sizes = Counter(
-        group_name for group_names in group_names_by_entity.values() 
+        group_name for group_names in group_names_by_entity.values()
         for group_name in group_names
         )
 
@@ -1671,16 +1689,16 @@ def format_strategy_history(history: StrategyHistory) -> Section | None:
         return None
     rows = []
     for outcome in history.outcomes:
-        pairs = sum(outcome.pairs_by_strength.values())
+        pairs = sum(outcome.num_pairs_by_strength.values())
         by_strength = ", ".join(
             f"{number} {STRENGTH_DESCRIPTIONS[strength]}"
-            for strength, number in sorted(outcome.pairs_by_strength.items(), key=lambda item: -item[1])
+            for strength, number in sorted(outcome.num_pairs_by_strength.items(), key=lambda item: -item[1])
             )
         rows.append((
             outcome.family,
             ", ".join(outcome.strategy_types),
             f"{outcome.stage}, round {outcome.round}",
-            f"{pairs}: {by_strength}; {outcome.pairs_of_this_family_only} by this family only",
+            f"{pairs}: {by_strength}; {outcome.num_pairs_of_this_family_only} by this family only",
             str(outcome.checked),
             f"{outcome.rejected} ({outcome.rejected / outcome.checked:.0%})" if outcome.checked else "-",
             ))
@@ -1793,8 +1811,8 @@ SELECTION_SCHEMA = {
     "properties": {
         "top_k": {"type": "integer", "minimum": 1,
                   "description": "Places of a list; tied candidates are taken whole or not at all. Default 5."},
-        "mutual": {"type": "boolean", "description": "Keep only candidates whose own list has the entity."},
-        "unique": {"type": "boolean", "description": "Keep only the unique candidate (alone in front from both sides)."},
+        "mutual_only": {"type": "boolean", "description": "Keep only candidates whose own list has the entity."},
+        "unique_only": {"type": "boolean", "description": "Keep only the unique candidate (alone in front from both sides)."},
         "min_cosine": {"type": "number", "minimum": 0, "maximum": 1,
                        "description": "Vector strategies only: leave out candidates whose cosine is below it, so "
                                       "that clearly wrong ones reach no list and no judge. Choose it from the cosines "
@@ -2013,9 +2031,10 @@ class OMCandidateTask(GraspTask):
         )
         baseline_runs = None if self.state.strategy_history.has_stage("candidates") else format_baseline_runs(
             self.state, default_candidate_arguments(alignment_state), run_tried_strategy,
-            CandidateFunctionName.TRY_STRATEGY)
+            CandidateFunctionName.TRY_STRATEGY
+            )
         if baseline_runs is None:
-            return format_start_message(self.state) + "\n\nNo strategy has been tried yet."
+            return format_start_message(self.state) + "\n\nNo strategy has been tried in this round yet."
         return format_start_message(self.state, baseline_runs)
 
     def system_information(self) -> str:

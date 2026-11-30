@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict
 from grasp.tasks.om.data_models.alignment_state import AlignmentState
 from grasp.tasks.om.data_models.candidates import RunEvidence
 from grasp.tasks.om.data_models.profile import EntityMemberships, KgProfile
-from grasp.tasks.om.foundation.types import IRI, EntityKey, Side
+from grasp.tasks.om.foundation.types import IRI, EntityKey, EntityPairKey, Side
 
 
 # all candidates the strategies found so far for an entity (side, IRI), best first
@@ -32,7 +32,7 @@ class Verdict(BaseModel):
     target_iri: IRI
     verdict: VerdictOption
     rationale: str
-    mappings: list[tuple[IRI, IRI]] | None = None
+    mappings: list[EntityPairKey] | None = None
 
 
 class VerifyInput(BaseModel):
@@ -142,7 +142,7 @@ class StratumCertification(BaseModel):
     judgments: list[Judgment]  # in the order of judging
     # accepted pairs of a stratum, either all inspected
     # or only a sample for big strata
-    certified_pairs: list[tuple[IRI, IRI]]
+    certified_pairs: list[EntityPairKey]
 
 
 class CertificationResult(BaseModel):
@@ -236,7 +236,7 @@ class UnitJudgment(BaseModel):
     model_config = ConfigDict(extra="forbid")
     unit: JudgingUnit
     stratum: str                           # for the evaluation only; not shown to the judge
-    equivalences: list[tuple[IRI, IRI]]    # all set, also outside the lists
+    equivalences: list[EntityPairKey]    # all set, also outside the lists
     unsure_focus: list[EntityKey] = []     # focus entities marked unsure at finish
     finished: bool                         # the judge called finish
     rationale: str = ""
@@ -260,7 +260,7 @@ class SearchVerifyInput(BaseModel):
 class SearchVerifyResult(BaseModel):
     """The output of om-search-verify; the orchestration makes the UnitJudgment of it."""
     model_config = ConfigDict(extra="forbid")
-    equivalences: list[tuple[IRI, IRI]]  # set by the judge, also outside the lists
+    equivalences: list[EntityPairKey]  # set by the judge, also outside the lists
     unsure: list[EntityKey] = []         # entities the judge marked unsure at finish
     finished: bool                       # the judge called finish
     rationale: str = ""

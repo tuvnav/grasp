@@ -13,7 +13,7 @@ fixed selection), runs, state and full runs; only the functions for the LLM,
 their texts and the merge of the runs are the stage's own. The anchors of an
 ensemble are merged (kg_operations/candidate_selection.py: merge_anchors):
 pairs whose entity has another partner in another run are conflicts; the rest
-form the certification strata, by the run families that found them, head or
+form the certification strata, by the runs that found them, head or
 specific (the words of a name extended by another name of a KG) and extended
 (unique only on a coarse normalization level).
 """
@@ -54,10 +54,12 @@ from grasp.tasks.om.foundation.configuration import load_task_instructions
 from grasp.tasks.om.foundation.text_normalization import NORMALIZATION_LEVELS_DESCRIPTION, STANDARD_LEVELS, NormalizationLevel
 from grasp.tasks.om.foundation.types import IRI, SIDES, Side
 from grasp.tasks.om.kg_operations.candidate_selection import (
+    anchor_stratum_strength_order,
     build_candidate_rank_index,
     build_pair_signal_index,
     get_anchor_strata,
     merge_anchors,
+    value_family_by_run_name,
 )
 from grasp.tasks.om.kg_operations.entity_rendering import EntityDisplay
 from grasp.tasks.om.tasks.candidate_task import (
@@ -90,7 +92,7 @@ from grasp.tasks.om.tasks.task_input import (
 from grasp.utils import FunctionCallException, format_section
 
 # the selection of every anchor run: the unique candidate only (the anchor rule)
-ANCHOR_SELECTION = Selection(top_k=1, unique=True)
+ANCHOR_SELECTION = Selection(top_k=1, unique_only=True)
 # the selection for the competitors that certification may show with an anchor
 COMPETITOR_SELECTION = Selection(top_k=5)
 
@@ -146,12 +148,17 @@ def anchor_generator(fn_args: dict) -> Generator:
             ) from error
 
 
-def run_anchors_of(state: CandidateTaskState, run_id: str) -> list[Anchor]:
+def anchors_of_tried_run(
+        state: CandidateTaskState, run_id: str
+        ) -> list[Anchor]:
     """
-    The anchors of one tried run (a merge of the run alone: no conflicts).
+    The anchors of one tried run (a merge of one run alone: no conflicts).
     """
-    return merge_anchors(RunEnsemble.model_validate(
-        {"runs": [{"run_id": run_id}]}), state.runs
+    return merge_anchors(
+        RunEnsemble.model_validate(
+            {"runs": [{"run_id": run_id}]}
+            ),
+        state.runs
         ).anchors
 
 
@@ -287,9 +294,12 @@ def format_ambiguous_entity(
     entity_candidates = result.collected[(Side.SOURCE, entity)]
     rivals_by_candidate = get_top_rank_rivals(result, entity)
     candidate_items = []
+    already_matched_candidates = set(entity_candidates.iris_of_already_matched_at_top_rank())
 
     for candidate, rivals in rivals_by_candidate.items():
         candidate_text = entity_displays[Side.TARGET].show_line(candidate)
+        if candidate in already_matched_candidates:
+            candidate_text += ", already has an equivalence"
         if rivals:
             num_cut_off_rivals = len(rivals) - NUM_SHOWN_RIVALS
             candidate_text += (
@@ -298,22 +308,33 @@ def format_ambiguous_entity(
                             for rival in rivals[:NUM_SHOWN_RIVALS])
                 + (f", +{num_cut_off_rivals} more" if num_cut_off_rivals > 0 else "")
                 )
+        candidates_of_candidate = result.collected.get((Side.TARGET, candidate))
+        if candidates_of_candidate is not None and candidates_of_candidate.candidates:
+            rivals_outside = candidates_of_candidate.num_counterparts_outside_population_up_to_rank(
+                candidates_of_candidate.top_rank)
+            if rivals_outside:
+                candidate_text += ", " + format_competitors_not_listed(rivals_outside, Side.SOURCE)
+
         candidate_items.append(Item(candidate_text))
 
-    num_cut_off_candidates = len(entity_candidates.get_top_rank_candidates()) - NUM_SHOWN_COUNTERPARTS
+    num_cut_off_candidates = len(
+        entity_candidates.get_top_rank_candidates()
+        ) - NUM_SHOWN_COUNTERPARTS
     if num_cut_off_candidates > 0:
         candidate_items.append(Item(f"+{num_cut_off_candidates} more"))
 
     children = [Item("candidates:", candidate_items)]
-    counterparts_outside = entity_candidates.num_counterparts_outside_population_by_rank.get(
-        entity_candidates.top_rank, 0
-        )
+    counterparts_outside = entity_candidates.num_counterparts_outside_population_up_to_rank(entity_candidates.top_rank)
     if counterparts_outside:
-        children.append(
-            Item(f"; {counterparts_outside} competing entities "
-                 "outside the population share the key")
-            )
+        children.append(Item(format_competitors_not_listed(counterparts_outside, Side.TARGET)))
     return Item(entity_displays[Side.SOURCE].show_line(entity), children)
+
+
+def format_competitors_not_listed(count: int, side: Side) -> str:
+    """Competing entities of a side on the best rank that are no candidates (num_counterparts_outside_population_by_rank)."""
+    entities = "entity" if count == 1 else "entities"
+    return (f"{count} competing {side} {entities} on its best rank not in the list "
+            "(outside the population or only via another name role)")
 
 
 def prefetch_ambiguous(
@@ -418,35 +439,46 @@ def format_anchor_result(
 
 
 def format_anchor_merge(
-        anchor_merge: AnchorMerge, entity_displays: dict[Side, EntityDisplay]
-        ) -> list[SectionContent]:
-    strata = get_anchor_strata(anchor_merge)
+        anchor_merge: AnchorMerge,
+        family_by_run_name: dict[str, str],
+        entity_displays: dict[Side, EntityDisplay]
+        ) -> list[Section]:
+    """
+    The strata of the merged anchors, strongest first (more value families:
+    more independent evidence), and the conflicts.
+    """
+    strata = sorted(
+        get_anchor_strata(anchor_merge),
+        key=lambda stratum: anchor_stratum_strength_order(stratum, family_by_run_name)
+        )
     conflict_examples = anchor_merge.conflicts[:NUM_CONFLICT_EXAMPLES]
     entity_displays[Side.SOURCE].prefetch(source for source, _, _ in conflict_examples)
     entity_displays[Side.TARGET].prefetch(target for _, target, _ in conflict_examples)
-    content: list[SectionContent] = [
-        Item(f"{len(anchor_merge.anchors)} anchors"),
-        Item(
-            "strata (families that found the anchors / head, specific, extended): anchors",
+    return [
+        Section(
+            "Strata, strongest first (runs that found the anchors / head, specific, extended)",
             [
-                Item(f"{stratum.name}: {len(stratum.pairs)}")
-                for stratum in sorted(strata, key=lambda stratum: -len(stratum.pairs))
+                Item(
+                    f"{stratum.name}: {len(stratum.pairs)} {'anchor' if len(stratum.pairs) == 1 else 'anchors'}, "
+                    "value families: "
+                    + ", ".join(sorted({family_by_run_name[name] for name in stratum.families}))
+                    )
+                for stratum in strata
                 ]
             ),
-        Item(
-            f"{len(anchor_merge.conflicts)} conflicts: an entity has different partners in different runs "
-            "(left out of the anchors)",
+        Section(
+            f"Conflicts: {len(anchor_merge.conflicts)} pairs whose entity has different partners in different "
+            "runs (left out of the anchors)",
             [
                 Item(
                     f"{entity_displays[Side.SOURCE].show_line(source)} = "
                     f"{entity_displays[Side.TARGET].show_line(target)} "
-                    f"({'+'.join(sorted(families))})"
+                    f"({' + '.join(sorted(run_names))})"
                     )
-                for source, target, families in conflict_examples
-                ]
+                for source, target, run_names in conflict_examples
+                ] or ["none"]
             ),
         ]
-    return content
 
 
 # ---------------------------------------------------------------- functions for the LLM
@@ -489,13 +521,12 @@ class AnchorStrategyArguments(BaseModel):
 
 ANCHOR_ENSEMBLE_SCHEMA = {
     "type": "array",
-    "description": "Tried runs whose anchors are merged. Runs of one family count as one kind of evidence "
-    "when the anchors are grouped for certification (e.g. two runs on names in different groups).",
+    "description": "Tried runs whose anchors are merged. Runs on the same values count as one kind of "
+    "evidence; the anchors are grouped for certification by the runs that found them.",
     "items": {
         "type": "object",
         "properties": {
             "run_id": {"type": "string"},
-            "family": {"type": "string", "description": "Name of the kind of evidence; default: the run id."},
         },
         "required": ["run_id"],
         "additionalProperties": False,
@@ -585,10 +616,16 @@ def run_tried_anchor_strategy(state: CandidateTaskState, fn_args: dict) -> Secti
     except (ValueError, NotImplementedError) as error:
         raise FunctionCallException(str(error)) from error
     run_id = state.add_run(generator, result)
-    return format_anchor_result(run_id, result, run_anchors_of(state, run_id), state.entity_displays)
+    return format_anchor_result(
+        run_id, result,
+        anchors_of_tried_run(state, run_id),
+        state.entity_displays
+        )
 
 
-def default_anchor_arguments(alignment_state: AlignmentState) -> list[dict]:
+def default_anchor_runs_arguments(
+        alignment_state: AlignmentState
+        ) -> list[dict[str, str]]:
     """
     The arguments of try_anchor_strategy for the baseline runs, as far as the
     profiles allow: names against names on all groups (pairs of partitions
@@ -596,7 +633,7 @@ def default_anchor_arguments(alignment_state: AlignmentState) -> list[dict]:
     direction a side has synonyms, and cross-references if both KGs have them.
     """
     source, target = (alignment_state.get_kg_profile(side) for side in SIDES)
-    arguments = []
+    arguments: list[dict[str, str]] = []
     if source.is_role_set("names") and target.is_role_set("names"):
         arguments.append({"source_values": "names"})
         if target.is_role_set("synonyms"):
@@ -611,7 +648,9 @@ def default_anchor_arguments(alignment_state: AlignmentState) -> list[dict]:
 def show_anchors(state: CandidateTaskState, fn_args: dict) -> str:
     run_id = fn_args.get("run_id")
     if run_id not in state.runs:
-        raise FunctionCallException(f"Unknown run_id {run_id!r}; existing runs: {list(state.runs)}")
+        raise FunctionCallException(
+            f"Unknown run_id {run_id!r}; existing runs: {list(state.runs)}"
+            )
     try:
         kind = AnchorListKind(fn_args.get("kind") or AnchorListKind.RANDOM)
     except ValueError as error:
@@ -623,17 +662,23 @@ def show_anchors(state: CandidateTaskState, fn_args: dict) -> str:
         prefetch_ambiguous(result, entities, state.entity_displays)
         lines = [format_ambiguous_entity(result, entity, state.entity_displays) for entity in entities]
     else:
-        anchors = anchors_of_kind(run_anchors_of(state, run_id), kind)[:n]
+        anchors = anchors_of_kind(anchors_of_tried_run(state, run_id), kind)[:n]
         prefetch_anchors(anchors, state.entity_displays)
         lines = [format_anchor(anchor, state.entity_displays) for anchor in anchors]
-    return format_display_content(Section(f"{kind} of {run_id}", lines or ["none"]))
+    return format_display_content(
+        Section(f"{kind} anchors of {run_id}", lines or ["none"])
+        )
 
 
 def evaluate_anchor_ensemble(state: CandidateTaskState, fn_args: dict) -> str:
     run_ensemble = parse_run_ensemble(state, fn_args.get("runs"))
+    anchor_merge = merge_anchors(run_ensemble, state.runs)
     return format_display_content(Section(
         "Ensemble " + ", ".join(run_ensemble.run_ids()),
-        format_anchor_merge(merge_anchors(run_ensemble, state.runs), state.entity_displays),
+        [f"{len(anchor_merge.anchors)} anchors"],
+        format_anchor_merge(
+            anchor_merge, value_family_by_run_name(run_ensemble, state.runs), state.entity_displays
+            ),
         ))
 
 
@@ -686,7 +731,7 @@ class OMAnchorTask(GraspTask):
             },
         )
         baseline_runs = None if self.state.strategy_history.has_stage("anchors") else format_baseline_runs(
-            self.state, default_anchor_arguments(alignment_state), run_tried_anchor_strategy,
+            self.state, default_anchor_runs_arguments(alignment_state), run_tried_anchor_strategy,
             AnchorFunctionName.TRY_ANCHOR_STRATEGY)
         if baseline_runs is None:
             return format_start_message(self.state) + "\n\nNo anchor strategy has been tried yet."

@@ -36,7 +36,6 @@ class CrossKgCompetitionFunctionName(StrEnum):
 
 
 PROPERTY_PARTITION = "property"
-# set_by of the pairs
 DEFAULT_SET_BY = "default"
 TASK_SET_BY = "cross-kg-competition"
 SIDES = (Side.SOURCE, Side.TARGET)
@@ -46,8 +45,11 @@ def default_cross_kg_non_competing_pairs(
         source_profile: KgProfile,
         target_profile: KgProfile
         ) -> list[CrossKgNonCompetingPartitionPair]:
-    """The property partition of each KG does not compete with the other
-    partitions of the other KG, if both KGs have a property partition; else none."""
+    """
+    The property partition of each KG does not compete with the other
+    partitions of the other KG, if both KGs have a property partition;
+    else none.
+    """
     source_names, target_names = source_profile.partition_names(), target_profile.partition_names()
     if PROPERTY_PARTITION not in source_names or PROPERTY_PARTITION not in target_names:
         return []
@@ -85,12 +87,16 @@ class CrossKgCompetitionTask(GraspTask):
                     )
                 )
         self.alignment_state = alignment_state
-        self.partition_editors = {side: self.read_partitions(side) for side in SIDES}
+        self.partition_editors = {
+            side: self.read_partitions(side) for side in SIDES
+            }
         self.finished, self.rationale = False, None
         return self.input_text()
 
     def read_partitions(self, side: Side) -> PartitionEditor:
-        """The partitions of one KG with their statistics."""
+        """
+        The partitions of one KG with their statistics.
+        """
         profile = self.alignment_state.get_kg_profile(side)
         manager, _ = find_manager(self.managers, profile.kg_name)
         return PartitionEditor.from_kg_profile(manager, profile, create_missing=False)
@@ -113,8 +119,11 @@ class CrossKgCompetitionTask(GraspTask):
                       for name in editor.member_names() if editor.group_sizes.get(name)),
                     ],
                 )))
-        sections.append(format_section("Partitions of the two knowledge graphs that do not compete",
-                                       self.format_cross_kg_pairs()))
+        sections.append(
+            format_section(
+                "Partitions of the two knowledge graphs that do not compete",
+                self.format_cross_kg_pairs())
+            )
         return "\n\n".join(sections)
 
     def format_cross_kg_pairs(self) -> str:
@@ -132,7 +141,10 @@ class CrossKgCompetitionTask(GraspTask):
     # --- functions ---
 
     def set_competition_definition(self) -> dict:
-        partition_names = {side: self.alignment_state.get_kg_profile(side).partition_names() for side in SIDES}
+        partition_names = {
+            side: self.alignment_state.get_kg_profile(side).partition_names()
+            for side in SIDES
+            }
         return {
             "name": CrossKgCompetitionFunctionName.SET_COMPETITION,
             "description": (
@@ -192,7 +204,9 @@ class CrossKgCompetitionTask(GraspTask):
     # --- GraspTask ---
 
     def system_information(self) -> str:
-        info = fill_function_name_placeholders(load_prompt(self.prompt_file), CrossKgCompetitionFunctionName)
+        info = fill_function_name_placeholders(
+            load_prompt(self.prompt_file), CrossKgCompetitionFunctionName
+            )
         task_instructions = load_task_instructions(self.config)
         if task_instructions:
             info += "\n\n" + format_section("Task-specific instructions", task_instructions)

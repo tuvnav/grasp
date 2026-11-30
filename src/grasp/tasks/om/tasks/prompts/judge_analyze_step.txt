@@ -1,0 +1,1 @@
+Analyze the source and target ontology to understand their core domain and conceptual scope. Consider how concepts of one ontology might be represented, structured or labeled differently in the other.

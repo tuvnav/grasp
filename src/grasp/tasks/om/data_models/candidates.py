@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 from grasp.tasks.om.foundation.text_normalization import EXTENDED_LEVELS, NORMALIZATION_LEVELS, REGEX_REPLACE, STANDARD_LEVELS, TRANSFORM_OPERATIONS, NormalizationLevel, TransformOperation, normalization_level_order, regex_replace, sort_normalization_levels
-from grasp.tasks.om.foundation.types import IRI, EntityKey, Side
+from grasp.tasks.om.foundation.types import IRI, EntityKey, EntityPairKey, Side
 from grasp.tasks.om.data_models.profile import (
     GroupDefinition,
     PredicatePattern,
@@ -244,12 +244,12 @@ class Selection(BaseModel):
     a tie group that does not fit into top_k is dropped and the entity counts as
     ambiguous, so a value shared by more than top_k entities gives no candidates.
     Whether a candidate is mutual, and the unique candidate, are always computed;
-    mutual and unique only decide whether they also filter the list.
+    mutual_only and unique_only decide whether they also filter the list.
     """
     model_config = ConfigDict(extra="forbid")
     top_k: int = Field(default=5, ge=1)
-    mutual: bool = False  # keep only candidates whose own list contains the entity too
-    unique: bool = False  # keep only the unique candidate: alone on the finest level and mutual (anchor rule)
+    mutual_only: bool = False  # keep only candidates whose own list contains the entity too
+    unique_only: bool = False  # keep only the unique candidate: alone on the finest level and mutual (anchor rule)
     # vector strategies only: candidates whose best cosine is below it are left
     # out (before the tie groups and top_k); None: no threshold
     min_cosine: float | None = Field(default=None, ge=0, le=1)
@@ -328,7 +328,7 @@ class NeighbourMatch(Match):
     and one target entity over corresponding relations,
     with the rows of just these two entities.
     """
-    witness: tuple[IRI, IRI]         # the equivalence (a, b) of the neighbours
+    witness: EntityPairKey         # the equivalence (a, b) of the neighbours
     # entities that share this witness (the bucket), per side
     num_source_entities: int
     num_target_entities: int
@@ -453,7 +453,7 @@ class NeighbourEntityPair(EntityPair[NeighbourMatch]):
     """
     witness_weighting: WitnessWeighting = "count"
 
-    def witnesses(self) -> set[tuple[IRI, IRI]]:
+    def witnesses(self) -> set[EntityPairKey]:
         return {match.witness for match in self.matches}
 
     def witness_score(self) -> float:
@@ -462,7 +462,7 @@ class NeighbourEntityPair(EntityPair[NeighbourMatch]):
         relations: its larger weight)."""
         if self.witness_weighting == "count":
             return len(self.witnesses())
-        weight_by_witness: dict[tuple[IRI, IRI], float] = {}
+        weight_by_witness: dict[EntityPairKey, float] = {}
         for match in self.matches:
             weight_by_witness[match.witness] = max(weight_by_witness.get(match.witness, 0.0), match.weight)
         return sum(weight_by_witness.values())
@@ -508,7 +508,7 @@ class NeighbourHub(Hub):
     too many entity pairs: it creates no pairs,
     but counts for the pairs created by other witnesses.
     """
-    witness: tuple[IRI, IRI]
+    witness: EntityPairKey
     relations: tuple[str, str]  # (source, target): the projections the neighbours were reached over
 
 
@@ -628,6 +628,17 @@ class EntityCandidates:
             if candidate.rank_key == top_rank
         )
 
+    def num_counterparts_outside_population_up_to_rank(self, rank: float) -> int:
+        """
+        Competing counterparts outside the population on this rank or a better
+        one: they stand in front of or beside a candidate of this rank (the anchor rule).
+        """
+        return sum(
+            count for other_rank, count
+            in self.num_counterparts_outside_population_by_rank.items()
+            if other_rank <= rank
+            )
+
     @property
     def ambiguous_at_top_rank(self) -> bool:
         """
@@ -657,7 +668,7 @@ class Anchor:
     """A pair that is unique in at least one run of the ensemble (the anchor rule)."""
     source_entity: IRI
     target_entity: IRI
-    families: frozenset[str]   # families of the runs that found it
+    runs: frozenset[str]   # runs that found it
     normalization_level: NormalizationLevel  # finest normalization level of its key over these runs
     specificity: AnchorSpecificity
     # lexical information content of its name (Seco 2004), the minimum over both
@@ -665,7 +676,7 @@ class Anchor:
     information_content: float | None
 
     @property
-    def pair(self) -> tuple[IRI, IRI]:
+    def pair(self) -> EntityPairKey:
         return self.source_entity, self.target_entity
 
     @property
@@ -679,17 +690,18 @@ type RunRole = Literal["generate", "corroborate"]
 # entity -> candidate IRI -> run id -> rank of the candidate in that run (1 = first tie group)
 type CandidateRankIndex = dict[EntityKey, dict[IRI, dict[str, int]]]
 type ParetoIndex = dict[EntityKey, list[list[list[IRI]]]]
-type VennIndex = dict[frozenset[str], list[tuple[IRI, IRI]]]
+type VennIndex = dict[frozenset[str], list[EntityPairKey]]
 
 
 class EnsembleRun(BaseModel):
     """
     A tried run in an ensemble of runs to merge. family: the kind of its
     evidence: runs of one family count as one source of evidence for a pair (a
-    Venn cell is a set of families), whatever their roles. Anchor stage: named
-    by the LLM, None: a family of its own; candidate stage: runs on the same
-    values are always one family, the LLM may join others
-    (kg_operations/candidate_selection.py: join_families).
+    Venn cell is a set of families), whatever their roles. Candidate stage:
+    runs on the same values are always one family, the LLM may join others
+    (kg_operations/candidate_selection.py: join_families). Anchor stage: no
+    family; the anchors are stratified by the runs that found them (run_names),
+    their strength comes from the value families (families_of_values).
     """
     model_config = ConfigDict(extra="forbid")
     run_id: str
@@ -814,13 +826,13 @@ class StrategyResult[H: Hub]:
     # per side the entities the run compared: the population, or on the side
     # sampled in a trial run the sample
     compared_entities: dict[Side, frozenset[IRI]]
-    collected: dict[tuple[Side, IRI], EntityCandidates]  # what was found, per (side, entity)
-    selected: dict[tuple[Side, IRI], SelectedCandidates]  # after the Selection settings
+    collected: dict[EntityKey, EntityCandidates]  # what was found, per (side, entity)
+    selected: dict[EntityKey, SelectedCandidates]  # after the Selection settings
     signals: dict[Side, StrategySignals]
     # the equivalences found so far that the strategy finds again (as entity
     # pairs, before the selection), of existing_equivalences in all: an estimate
     # of its recall on them
-    confirmed_equivalences: list[tuple[IRI, IRI]]
+    confirmed_equivalences: list[EntityPairKey]
     num_existing_equivalences_in_population: int
     # keys/texts with too many entity pairs to pair them
     # (a list of KeyHub, VectorHub or NeighbourHub)
@@ -861,19 +873,24 @@ class FamilyRoundOutcome(BaseModel):
     strategy_types: list[str]          # key, idf_char_3grams, embedding, neighbours
     stage: Literal["anchors", "candidates"]
     round: int
-    pairs_by_strength: dict[str, int]  # exact / several_types / one_type -> pairs
-    pairs_of_this_family_only: int
+    num_pairs_by_strength: dict[str, int]  # exact / several_types / one_type -> pairs
+    num_pairs_of_this_family_only: int
     checked: int                       # pairs a judge looked at
     rejected: int                      # checked pairs a judge did not accept
 
 
 class StrategyHistory(BaseModel):
-    """The outcomes of the strategy families in all earlier rounds, in round order."""
+    """
+    The outcomes of the strategy families in all earlier rounds, in round order.
+    """
     model_config = ConfigDict(extra="forbid")
     outcomes: list[FamilyRoundOutcome] = []
 
     def has_stage(self, stage: Literal["anchors", "candidates"]) -> bool:
-        """Whether a round of this stage is in the history (then the next one is not its first)."""
+        """
+        Whether a round of this stage is in the history 
+        (then the next one is not its first).
+        """
         return any(outcome.stage == stage for outcome in self.outcomes)
 
 
@@ -939,11 +956,12 @@ class EnsembleEvaluation:
 class Stratum(BaseModel):
     """
     The pairs of one Venn cell: found by exactly these run families (candidate
-    stage: each with its strength, e.g. 'names:exact'); label: a further
+    stage: each with its strength, e.g. 'names:exact'; anchor stage: the names
+    of the runs, run_names); label: a further
     division of the cell (anchors: e.g. head or specific), empty if none.
     """
     families: frozenset[str]
-    pairs: list[tuple[IRI, IRI]]
+    pairs: list[EntityPairKey]
     label: str = ""
 
     @property
@@ -974,11 +992,11 @@ class AnchorMerge:
     left out of the anchors (they become candidates of a later stage).
     """
     anchors: list[Anchor]
-    conflicts: list[tuple[IRI, IRI, frozenset[str]]]  # (source, target, families)
+    conflicts: list[tuple[IRI, IRI, frozenset[str]]]  # (source, target, names of the runs)
 
 
 # (source IRI, target IRI) -> run id -> match signals
-type PairSignalIndex = dict[tuple[IRI, IRI], dict[str, list[MatchSignal]]]
+type PairSignalIndex = dict[EntityPairKey, dict[str, list[MatchSignal]]]
 
 
 class RunSignalInfos(BaseModel):
@@ -1014,7 +1032,7 @@ class VectorMatchSignal(BaseModel):
 class NeighboursMatchSignal(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     kind: Literal["neighbours"] = "neighbours"
-    witness: tuple[IRI, IRI]
+    witness: EntityPairKey
     relations: tuple[str, str]  # the relations actually used (a kind covers several)
     bucket_size: tuple[int, int]  # entities sharing the witness, per side
 

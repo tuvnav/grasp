@@ -39,7 +39,9 @@ def show_entities_definition(kg_names: list[str]) -> dict:
     }
 
 
-def show_entities(displays_by_kg: dict[str, EntityDisplay], fn_args: dict, known: set[str]) -> str:
+def show_entities(
+        displays_by_kg: dict[str, EntityDisplay], fn_args: dict, known: set[str]
+        ) -> str:
     kg_name = fn_args.get("kg")
     display = displays_by_kg.get(kg_name) if isinstance(kg_name, str) else None
     if display is None:

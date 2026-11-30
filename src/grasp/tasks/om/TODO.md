@@ -1,13 +1,12 @@
 ## Unbedingt notwendig
-- Ablation: DEFAULTS ein- und ausschaltbar
-- '### Example entities without an anchor' in der Ankerstufe keine klare Aussage, warum keine Anker trotz Kandidaten
-- Examples bei Ensemble Evaluation (candidates) sollten eine eigene Subsection sein... Vielleicht stärkere Strata zuerst
+- Ablation: DEFAULTS ein- und ausschaltbar?
+- UNSURE in Zertifizierung beibehalten oder nicht? Wahrscheinlich rausschmeißen
+- PartnerSearchOutcome wahrscheinlich rausschmeißen   
 
 ## Optimierungsideen
 - "Default canon checked: ..." in Profiling.roles: Als Liste statt Textblock 
 - CandidateTask für große KGs pro Gruppe?
 - compare_to wieder aufnehmen
-- Funktion für Judges: EntityContext für beliebige Entität aufrufen
 - Erinnerung, dass LLM mehrere Tools pro Runde nutzen kann, wenn es viele Runden lang immer nur einen Tool Call tätigt?
 - ProfileSpaceTask: In YAML neben space auch angeben: veränderbar oder nicht.
 - max_steps mit KG-Größen anpassen
@@ -26,10 +25,6 @@
 
 - Kandidatenstrategie: TF-IDF: Stopwortentfernung mit Sprachangabe als Option
 - Präfixe in describe_profile kürzen: Auf KgManager zugreifen (Setup muss davor gelaufen sein) oder eigene Funktionalität für gekürzte Präfixe umsetzen...
-
-
-## Komische Stellen in Prompts:
-- Profiling common: "inverse_of is only for two relations that cannot be expressed as one"; " Before you state a number that compares entities (e.g. how many names collide), exclude the entity itself and helper nodes (e.g. nodes that hold the synonyms or values of the entity) from the comparison, and check the count with a second query."
 
 
 ## Abbruchpläne Kandidatenstrata
@@ -75,3 +70,4 @@ Skripte (Scripts/om_orchestrator/claude_scripts):
 - simulate_stratum_orders.py: Ideen 1–4
 - simulate_stop_rule.py: Ideen 5–6
 - judge_strata_walk.py: Nachtlauf
+

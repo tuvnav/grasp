@@ -50,7 +50,7 @@ from grasp.tasks.om.data_models.verification import (
     VerifyInput,
 )
 from grasp.tasks.om.data_models.profile import EntityMemberships, KgProfile
-from grasp.tasks.om.foundation.types import IRI, Side
+from grasp.tasks.om.foundation.types import IRI, EntityPairKey, Side
 from grasp.tasks.om.kg_operations.candidate_generation import sample_position
 from grasp.tasks.om.kg_operations.grouping import (
     groups_to_grouping,
@@ -70,7 +70,7 @@ type JudgeFunction = Callable[[VerifyInput], Judgment]
 # the judge function to use for the stratum of the given name (e.g. one that
 # logs its judgments with the stratum)
 type JudgeForStratum = Callable[[str], JudgeFunction]
-type BuildVerifyInput = Callable[[tuple[IRI, IRI]], VerifyInput]
+type BuildVerifyInput = Callable[[EntityPairKey], VerifyInput]
 # the stop rule of a stratum of the given size
 type StopRuleForSize = Callable[[int], StopRule]
 
@@ -322,8 +322,8 @@ def certify_stratum(
     random.Random(f"{seed}:{stratum.name}").shuffle(pairs)
 
     num_counted = num_rejects = num_errors_in_a_row = 0
-    accepted_pairs: set[tuple[IRI, IRI]] = set()
-    judged_pairs: set[tuple[IRI, IRI]] = set()  # only with a verdict other than error
+    accepted_pairs: set[EntityPairKey] = set()
+    judged_pairs: set[EntityPairKey] = set()  # only with a verdict other than error
     judgments: list[Judgment] = []
     stop_decision = StopDecision.CONTINUE
 
@@ -417,7 +417,7 @@ def certify_strata(
 
 def choose_competitors(
         candidates_of: CandidatesOf,
-        pair: tuple[IRI, IRI],
+        pair: EntityPairKey,
         max_per_side: int
         ) -> dict[Side, list[IRI]]:
     """
@@ -453,7 +453,7 @@ def verify_input_builder(
     candidates_of (all candidates found so far per entity, best first), the
     rivals of the pair. Without it, no competitors.
     """
-    def build_verify_input(pair: tuple[IRI, IRI]) -> VerifyInput:
+    def build_verify_input(pair: EntityPairKey) -> VerifyInput:
         return VerifyInput(
             source_kg=alignment_state.source_kg_name,
             target_kg=alignment_state.target_kg_name,

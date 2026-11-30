@@ -35,7 +35,7 @@ from grasp.tasks.om.foundation.text_vectors import (
     TEXT_BATCH_SIZE, TextVectors, Vectorizer, build_similarity_matrix,
     count_text_vectors, vectorize_texts,
 )
-from grasp.tasks.om.foundation.types import IRI, SIDES, BindingType, Side
+from grasp.tasks.om.foundation.types import IRI, SIDES, BindingType, EntityKey, EntityPairKey, Side
 from grasp.tasks.om.kg_operations.grouping import (
     Grouping, retrieve_grouping_by_entity,
 )
@@ -44,9 +44,9 @@ from grasp.tasks.om.sparql_access import retrieve_values, stream_rows, values_cl
 # normalized value -> [retrieved rows]. For key and vector strategies
 type ValueIndex = dict[str, list[ValueRow]]
 # (source_iri, target_iri) -> [retrieved rows]
-type NeighbourIndex = dict[tuple[IRI, IRI], list[ValueRow]]
+type NeighbourIndex = dict[EntityPairKey, list[ValueRow]]
 # (source entity, target entity) -> their pair; P: the pair kind of the strategy
-type EntityPairIndex[P: EntityPair] = dict[tuple[IRI, IRI], P]
+type EntityPairIndex[P: EntityPair] = dict[EntityPairKey, P]
 
 
 def retrieve_value_rows(
@@ -236,7 +236,7 @@ def get_normalization_examples(
 def find_confirmed_equivalences(
         entity_pairs: EntityPairIndex,
         witnesses_by_entity: ExistingEquivalences,
-        ) -> list[tuple[IRI, IRI]]:
+        ) -> list[EntityPairKey]:
     """The equivalences found so far that a strategy finds again (as an entity
     pair): an estimate of its recall on them."""
     return sorted(
@@ -246,7 +246,7 @@ def find_confirmed_equivalences(
 
 
 def build_side_witness_index(
-        witnesses_by_entity: dict[IRI, list[tuple[IRI, IRI]]],
+        witnesses_by_entity: dict[IRI, list[EntityPairKey]],
         value_rows: Iterable[ValueRow],
 ) -> NeighbourIndex:
     """
@@ -330,7 +330,7 @@ type CompetingCounterparts = dict[tuple[Side, IRI, NormalizationLevel], set[IRI]
 
 
 # a bucket of a witness index: (witness, rows by source entity, rows by target entity)
-type WitnessBucket = tuple[tuple[IRI, IRI], dict[IRI, list[ValueRow]], dict[IRI, list[ValueRow]]]
+type WitnessBucket = tuple[EntityPairKey, dict[IRI, list[ValueRow]], dict[IRI, list[ValueRow]]]
 
 
 def add_neighbour_match(
@@ -551,14 +551,14 @@ def compare_value_indices_by_vectors(
 
 def entity_pairs_by_entity[P: EntityPair](
         entity_pairs: EntityPairIndex[P],
-        ) -> dict[tuple[Side, IRI], list[P]]:
+        ) -> dict[EntityKey, list[P]]:
     """
     Returns an index mapping from an entity (with its side: the same IRI may
     occur in both KGs) to all pair-objects it is involved in. The number of
     entries under one entity is the number of entities of the other side it
     matches, on any level.
     """
-    entity_pairs_per_entity: dict[tuple[Side, IRI], list[P]] = {}
+    entity_pairs_per_entity: dict[EntityKey, list[P]] = {}
     for entity_pair in entity_pairs.values():
         for side in SIDES:
             entity_pairs_per_entity.setdefault(
@@ -659,8 +659,8 @@ def entity_pairs_to_candidates[P: EntityPair](
         partition_names_by_entity: dict[Side, dict[IRI, str]],
         build_candidate: Callable[[P, Side], Candidate],
         existing_equivalences: "ExistingEquivalences | None" = None,
-        rival_keys: Collection[tuple[IRI, IRI]] = frozenset()
-        ) -> dict[tuple[Side, IRI], EntityCandidates]:
+        rival_keys: Collection[EntityPairKey] = frozenset()
+        ) -> dict[EntityKey, EntityCandidates]:
     """
     For each entity: the candidates and the summarized other counterparts in its
     population, on both sides, for any strategy. population_group_names: the
@@ -686,7 +686,7 @@ def entity_pairs_to_candidates[P: EntityPair](
         side: set(existing_equivalences[side])
         if existing_equivalences else set()
         for side in SIDES}
-    candidates_by_entity: dict[tuple[Side, IRI], EntityCandidates] = {}
+    candidates_by_entity: dict[EntityKey, EntityCandidates] = {}
 
     for entity_pair in entity_pairs.values():
         competing = partitions_compete(
@@ -732,7 +732,7 @@ def entity_pairs_to_candidates[P: EntityPair](
 def split_name_key_runs(
         entity_pairs: EntityPairIndex[KeyEntityPair],
         set_role_names: dict[Side, str]
-) -> tuple[EntityPairIndex[KeyEntityPair], set[tuple[IRI, IRI]]]:
+) -> tuple[EntityPairIndex[KeyEntityPair], set[EntityPairKey]]:
     """
     The pairs of a key run on a name role, compared over all name roles: a pair
     with matches between the set roles keeps only those (a candidate pair);
@@ -743,7 +743,7 @@ def split_name_key_runs(
         return row.role_name == set_role_names[side]
 
     index: EntityPairIndex[KeyEntityPair] = {}
-    rival_keys: set[tuple[IRI, IRI]] = set()
+    rival_keys: set[EntityPairKey] = set()
 
     for iri_pair, entity_pair_object in entity_pairs.items():
         set_role_matches = [
@@ -773,8 +773,8 @@ def key_entity_pairs_to_candidates(
         population_group_names: dict[Side, set[str]],
         partition_names_by_entity: dict[Side, dict[IRI, str]],
         existing_exquivalences: "ExistingEquivalences | None" = None,
-        rival_keys: Collection[tuple[IRI, IRI]] = frozenset()
-        ) -> dict[tuple[Side, IRI], EntityCandidates]:
+        rival_keys: Collection[EntityPairKey] = frozenset()
+        ) -> dict[EntityKey, EntityCandidates]:
     """
     entity_pairs_to_candidates for the key strategy: 
     the key candidates need
@@ -800,7 +800,7 @@ def vector_entity_pairs_to_candidates(
         population_group_names: dict[Side, set[str]],
         partition_names_by_entity: dict[Side, dict[IRI, str]],
         witnesses_by_entity: "ExistingEquivalences | None" = None,
-        ) -> dict[tuple[Side, IRI], EntityCandidates]:
+        ) -> dict[EntityKey, EntityCandidates]:
     return entity_pairs_to_candidates(
         alignment_state, entity_pairs, population_group_names,
         partition_names_by_entity, build_vector_candidate, witnesses_by_entity
@@ -823,7 +823,7 @@ def neighbour_entity_pairs_to_candidates(
         population_group_names: dict[Side, set[str]],
         partition_names_by_entity: dict[Side, dict[IRI, str]],
         witnesses_by_entity: "ExistingEquivalences | None" = None,
-        ) -> dict[tuple[Side, IRI], EntityCandidates]:
+        ) -> dict[EntityKey, EntityCandidates]:
     return entity_pairs_to_candidates(
         alignment_state, entity_pairs, population_group_names,
         partition_names_by_entity, build_neighbour_candidate, witnesses_by_entity

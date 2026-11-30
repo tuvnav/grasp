@@ -222,8 +222,10 @@ class PartitionsTask(ProfileStageTask):
         self.partition_editor.check_partitions()
         profile = self.partition_editor.with_partitions(self.input_profile)
         self.stats = self.partition_editor.size_stats()
-        summary = "Partitions: " + ", ".join(f"{name} {self.stats['sizes'].get(name, 0)}"
-                                             for name in profile.partition_names())
+        summary = "Partitions: " + ", ".join(
+            f"{name} {self.stats['sizes'].get(name, 0)}"
+            for name in profile.partition_names()
+            )
         dropped = self.partition_editor.empty_partition_names()
         if dropped:
             summary += f"; dropped as empty: {', '.join(dropped)}"
@@ -269,24 +271,37 @@ class RolesTask(ProfileStageTask):
             "The default roles are below.",
             ], [
             *self.role_editor.input_for_llm(),
-            Section("Most frequent predicates", [
-                "Share of each partition's entities that are their subject (as ?s), kinds of their "
-                "values (?o), and the role or structure relation they are in:",
-                format_predicate_overview(coverage, sizes, partition_names, default, NUM_PREDICATES),
-                ]),
+            Section(
+                "Most frequent predicates",
+                [
+                    "Share of each partition's entities that are their "
+                    "subject (as ?s), kinds of their values (?o), and "
+                    "the role or structure relation they are in:",
+                    format_predicate_overview(
+                        coverage, sizes, partition_names, default, NUM_PREDICATES
+                        ),
+                ]
+                ),
             ])
 
     def stage_functions(self) -> list[tuple[dict, Callable[[dict], str]]]:
         return self.role_editor.functions()
 
     def stage_rules(self) -> list[str]:
-        return [f"Test every predicate or pattern you add with {ProfileFunctionName.TRY_PATTERN} first."]
+        return [
+            f"Test every predicate or pattern you add with {ProfileFunctionName.TRY_PATTERN} first."
+            ]
 
     def apply_finish(self, fn_args: dict) -> tuple[KgProfile, str]:
         roles = self.role_editor.checked_roles()
         profile = self.default_profile.model_copy(update={"roles": roles}, deep=True)
-        changed = [f for f in (*ROLE_FIELDS, "structure") if getattr(roles, f) != getattr(self.default_profile.roles, f)]
-        return profile, "Changed: " + (", ".join(changed) or "nothing (default roles)")
+        changed = [
+            f for f in (*ROLE_FIELDS, "structure")
+            if getattr(roles, f) != getattr(self.default_profile.roles, f)
+            ]
+        return profile, "Changed: " + (
+            ", ".join(changed) or "nothing (default roles)"
+            )
 
 
 # --- d. groups ----------------------------------------------------------------------
@@ -434,10 +449,18 @@ class GroupTask(ProfileStageTask):
 
 # functions whose successful call makes dependent editors outdated
 SPACE_CHANGES = {ProfileFunctionName.SET_ENTITY_SPACE}
-PARTITION_CHANGES = {ProfileFunctionName.SET_PARTITION, ProfileFunctionName.REMOVE_PARTITION}
-GROUP_CHANGES = {ProfileFunctionName.SET_GROUP, ProfileFunctionName.EXCLUDE_GROUP, ProfileFunctionName.REMOVE_GROUP}
+PARTITION_CHANGES = {
+    ProfileFunctionName.SET_PARTITION, ProfileFunctionName.REMOVE_PARTITION
+    }
+GROUP_CHANGES = {
+    ProfileFunctionName.SET_GROUP,
+    ProfileFunctionName.EXCLUDE_GROUP,
+    ProfileFunctionName.REMOVE_GROUP}
+
 KG_ROLE_CHANGES = {
-    ProfileFunctionName.EDIT_ROLE, ProfileFunctionName.SET_STRUCTURE_RELATION, ProfileFunctionName.REMOVE_STRUCTURE_RELATION
+    ProfileFunctionName.EDIT_ROLE,
+    ProfileFunctionName.SET_STRUCTURE_RELATION,
+    ProfileFunctionName.REMOVE_STRUCTURE_RELATION
     }
 FLAG_RESOLUTIONS = (FlagStatus.RESOLVED, FlagStatus.DISMISSED)
 GROUP_PARAMETER = {"type": "string", "description": (
@@ -554,22 +577,29 @@ class ProfileRevisionTask(ProfileStageTask):
             "groups": groups,
         })
 
-    def rebuild_after_space_change(self) -> None:
-        """Every other editor counts on the entity space: all are rebuilt."""
+    def rebuild_after_space_change(self):
+        """
+        Every other editor counts on the entity space: all are rebuilt.
+        """
         profile = self.current_profile()
         self.partition_editor = PartitionEditor.from_kg_profile(self.kg_manager, profile, create_missing=False)
         self.group_editor = GroupEditor.from_kg_profile(self.kg_manager, profile, create_missing=False)
         self.partition_role_editor = RoleEditor.from_kg_profile(self.kg_manager, profile, create_missing=False)
         self.rebuild_group_role_editors(profile)
 
-    def rebuild_partition_role_editor(self) -> None:
-        """The KG-wide roles show their coverage per partition."""
+    def rebuild_partition_role_editor(self):
+        """
+        The KG-wide roles show their coverage per partition.
+        """
         self.partition_role_editor = RoleEditor.from_kg_profile(
             self.kg_manager, self.current_profile(), create_missing=False
             )
 
-    def rebuild_group_role_editors(self, profile: KgProfile | None = None) -> None:
-        """The roles of the groups (rebase); editors of groups that are gone are dropped."""
+    def rebuild_group_role_editors(self, profile: KgProfile | None = None):
+        """
+        The roles of the groups (rebase); editors of groups that 
+        are gone are dropped.
+        """
         profile = profile or self.current_profile()
         self.group_role_editors = {
             group_name: RoleEditor.from_group_profile(self.kg_manager, profile, group_name)
@@ -582,7 +612,10 @@ class ProfileRevisionTask(ProfileStageTask):
             changing: set[str],
             rebuild: Callable[[], None]
             ) -> list[tuple[dict, Callable[[dict], str]]]:
-        """The functions; those named in changing rebuild the dependent editors after a successful call."""
+        """
+        The functions; those named in 'changing' rebuild
+        the dependent editors after a successful call.
+        """
         def with_rebuild(handler: Callable[[dict], str]) -> Callable[[dict], str]:
             def handle(fn_args: dict) -> str:
                 result = handler(fn_args)
@@ -592,13 +625,21 @@ class ProfileRevisionTask(ProfileStageTask):
                     raise FunctionCallException(f"Changed, but the dependent parts could not be updated: {e}") from e
                 return result
             return handle
-        return [(definition, with_rebuild(handler) if definition["name"] in changing else handler)
-                for definition, handler in functions]
+        return [
+            (
+                definition, with_rebuild(handler)
+                if definition["name"] in changing else handler)
+
+            for definition, handler in functions
+            ]
 
     # --- the roles: one set of functions for the KG-wide roles and those of each group ---
 
     def group_role_editor(self, group_name: str) -> RoleEditor:
-        """The role editor of a group, created on first use from the current profile."""
+        """
+        The role editor of a group, created on first use 
+        from the current profile.
+        """
         if group_name not in self.group_role_editors:
             profile = self.current_profile()
             if group_name not in profile.group_names():
@@ -607,7 +648,10 @@ class ProfileRevisionTask(ProfileStageTask):
         return self.group_role_editors[group_name]
 
     def role_functions(self) -> list[tuple[dict, Callable[[dict], str]]]:
-        """The functions of the role editors, with a group parameter that chooses the editor."""
+        """
+        The functions of the role editors, with a group
+        parameter that chooses the editor.
+        """
         functions = []
         for definition, _ in self.partition_role_editor.functions():
             definition = copy.deepcopy(definition)
@@ -701,11 +745,21 @@ class ProfileRevisionTask(ProfileStageTask):
     # --- stage interface ---
 
     def stage_functions(self) -> list[tuple[dict, Callable[[dict], str]]]:
-        functions = self.rebuilding(self.entity_space_editor.functions(), SPACE_CHANGES,
-                                    self.rebuild_after_space_change)
-        functions += self.rebuilding(self.partition_editor.functions(), PARTITION_CHANGES,
-                                     self.rebuild_partition_role_editor)
-        functions += self.rebuilding(self.group_editor.functions(), GROUP_CHANGES, self.rebuild_group_role_editors)
+        functions = self.rebuilding(
+            self.entity_space_editor.functions(),
+            SPACE_CHANGES,
+            self.rebuild_after_space_change
+            )
+        functions += self.rebuilding(
+            self.partition_editor.functions(),
+            PARTITION_CHANGES,
+            self.rebuild_partition_role_editor
+            )
+        functions += self.rebuilding(
+            self.group_editor.functions(),
+            GROUP_CHANGES,
+            self.rebuild_group_role_editors
+            )
         functions += self.group_editor.local_name_type_functions()
         functions += self.role_functions()
         functions += self.flag_and_finding_functions()

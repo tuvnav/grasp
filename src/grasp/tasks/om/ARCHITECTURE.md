@@ -4,7 +4,7 @@ The ontology matching code is split into five layers. Each layer is a package;
 within a layer, each topic has its own module.
 
 **Import rule:** a module imports only from its own layer or from lower layers,
-never from a higher one. `Scripts/om_orchestrator/GRASP_tests/test_layer_architecture.py`
+never from a higher one. `Scripts/om_orchestrator/tests/test_layer_architecture.py`
 checks this for every module.
 
 | Layer | Package | Contents | Must not |

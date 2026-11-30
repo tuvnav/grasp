@@ -31,7 +31,7 @@ from grasp.tasks.om.sparql_access import (
     union_of,
     as_batched_values_blocks,
 )
-from grasp.tasks.om.foundation.types import IRI, SIDES, Side
+from grasp.tasks.om.foundation.types import IRI, SIDES, EntityPairKey, Side
 from grasp.utils import FunctionCallException
 
 # kinds of the default partitions (stage b1), in order: the first match wins
@@ -366,7 +366,7 @@ def population_group_names(kg_profile: KgProfile, population: Population, side: 
 
 
 def in_population(
-        pair: tuple[IRI, IRI], population_by_side: dict[Side, frozenset[IRI]]
+        pair: EntityPairKey, population_by_side: dict[Side, frozenset[IRI]]
         ) -> bool:
     """Both entities of a (source, target) pair are in their side's population."""
     return pair[0] in population_by_side[Side.SOURCE] and pair[1] in population_by_side[Side.TARGET]

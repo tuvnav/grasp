@@ -25,7 +25,7 @@ def load_prompt(filename: str) -> str:
 
 
 # a placeholder in a prompt file, e.g. __TRY_PATTERN__
-PLACEHOLDER = re.compile(r"__[A-Z][A-Z0-9_]*__")
+PLACEHOLDER_RE = re.compile(r"__[A-Z][A-Z0-9_]*__")
 
 
 def fill_function_name_placeholders(text: str, function_names: type[StrEnum]) -> str:
@@ -36,14 +36,18 @@ def fill_function_name_placeholders(text: str, function_names: type[StrEnum]) ->
     function), so call it after the other placeholders are filled.
     """
     for member in function_names:
-        text = text.replace(f"__{member.name}__", member.value)
-    if unfilled := sorted(set(PLACEHOLDER.findall(text))):
-        raise ValueError(f"Prompt placeholders without a function name: {unfilled}")
+        text = text.replace(f"__{member.name}__", f"'{member.value}'")
+    if unfilled := sorted(set(PLACEHOLDER_RE.findall(text))):
+        raise ValueError(
+            f"Prompt placeholders without a function name: {unfilled}"
+            )
     return text
 
 
 EQUIVALENCE_PLACEHOLDER = "__EQUIVALENCE_CONDITION__"
 ROLE_FUNCTIONS_PLACEHOLDER = "__ROLE_FUNCTIONS__"
+JUDGE_COMMON_PLACEHOLDER = "__JUDGE_COMMON__"
+ANALYZE_STEP_PLACEHOLDER = "__ANALYZE_STEP__"
 
 
 def add_role_functions(text: str) -> str:
@@ -51,7 +55,24 @@ def add_role_functions(text: str) -> str:
     Puts what the profile roles are used for (profile_role_functions.txt) at
     its placeholder, in the prompts of the stages that edit roles.
     """
-    return text.replace(ROLE_FUNCTIONS_PLACEHOLDER, load_prompt("profile_role_functions.txt"))
+    return text.replace(
+        ROLE_FUNCTIONS_PLACEHOLDER, load_prompt("profile_role_functions.txt")
+        )
+
+
+def add_judge_common(text: str) -> str:
+    """
+    Puts what all judges share (judge_common.txt: role, how to weigh
+    differences, symmetry) and their first step (judge_analyze_step.txt) at
+    their placeholders, in the prompts of the anchor and the candidate judge.
+    Call it before add_equivalence_condition: the common part holds its
+    placeholder.
+    """
+    return (
+        text
+        .replace(JUDGE_COMMON_PLACEHOLDER, load_prompt("judge_common.txt"))
+        .replace(ANALYZE_STEP_PLACEHOLDER, load_prompt("judge_analyze_step.txt"))
+        )
 
 
 def add_equivalence_condition(text: str, config: GraspConfig) -> str:

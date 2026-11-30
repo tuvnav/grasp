@@ -121,8 +121,14 @@ class AlignmentState(BaseModel):
 
     @classmethod
     def create(cls, source: KgProfile, target: KgProfile) -> "AlignmentState":
-        """A new state with copies of the profiles; across the KGs, all partitions compete."""
-        return cls(source_kg_profile=source.model_copy(deep=True), target_kg_profile=target.model_copy(deep=True))
+        """
+        A new state with copies of the profiles;
+        across the KGs, all partitions compete.
+        """
+        return cls(
+            source_kg_profile=source.model_copy(deep=True),
+            target_kg_profile=target.model_copy(deep=True)
+            )
 
     def with_decisions(
             self,
@@ -134,7 +140,7 @@ class AlignmentState(BaseModel):
         rest of this one. Constructed anew, so that the checks and the index
         run (model_copy runs neither).
         """
-        return type(self)(
+        return AlignmentState(
             **self.model_dump(exclude={"equivalences", "rejected_equivalences"}),
             equivalences=equivalences,
             rejected_equivalences=rejected_equivalences,
@@ -144,8 +150,11 @@ class AlignmentState(BaseModel):
             self,
             non_competing_pairs: list[CrossKgNonCompetingPartitionPair]
             ) -> "AlignmentState":
-        """A new state with these pairs across the KGs (checked against the partitions)."""
-        return type(self)(
+        """
+        A new state with these pairs across the KGs
+        (checked against the partitions).
+        """
+        return AlignmentState(
             **self.model_dump(exclude={"cross_kg_non_competing_pairs"}),
             cross_kg_non_competing_pairs=non_competing_pairs,
             )

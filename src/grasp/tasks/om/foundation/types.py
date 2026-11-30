@@ -25,6 +25,8 @@ IRI = NewType("IRI", str)
 
 type EntityKey = tuple[Side, IRI]
 
+type EntityPairKey = tuple[IRI, IRI]  # (source IRI, target IRI)
+
 
 class BindingType(StrEnum):
     """Values of Binding.type (SPARQL JSON results); equal to the plain strings

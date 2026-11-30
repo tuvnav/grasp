@@ -17,7 +17,13 @@ from grasp.tasks.om.kg_operations.entity_rendering import LONG_VIEW, EntityDispl
 from grasp.tasks.om.tasks.function_registry import FunctionRegistry
 from grasp.tasks.om.tasks.judge_functions import SHOW_ENTITIES, show_entities, show_entities_definition
 from grasp.tasks.om.foundation.rendering import Section, format_display_content
-from grasp.tasks.om.tasks.prompting import add_equivalence_condition, fill_function_name_placeholders, load_prompt
+from grasp.tasks.om.tasks.prompting import (
+    ANALYZE_STEP_PLACEHOLDER,
+    add_equivalence_condition,
+    add_judge_common,
+    fill_function_name_placeholders,
+    load_prompt,
+)
 from grasp.tasks.om.tasks.task_input import group_names_by_entity, managers_by_side
 from grasp.utils import FunctionCallException, format_section
 
@@ -290,21 +296,19 @@ def function_definitions(function_names: list[VerifyFunction], kg_names: list[st
 # (a group of entities, one set_verdict) or not (a pair: accept, reject,
 # unsure), agentic (with SPARQL functions and several steps) or one-shot
 TASK_OUTLINE_PLACEHOLDER = "__TASK_OUTLINE__"
-FURTHER_STEPS_PLACEHOLDER = "__FURTHER_STEPS__"
+STEPS_PLACEHOLDER = "__STEPS__"
 STEP_NOTES_PLACEHOLDER = "__STEP_NOTES__"
 
 
 def verify_prompt(competitors: bool, agentic: bool, config: GraspConfig) -> str:
-    """verify_task.txt with the parts of the variant filled in."""
-    further_steps = ""
+    """verify_task.txt with the parts of the variant, the common part of the judges and the equivalence condition filled in."""
+    steps = [ANALYZE_STEP_PLACEHOLDER]
     if agentic:
-        further_steps += (
-            "- Use the built in functions to explore "
-            "the involved ontologies if you regard the "
-            "provided context as insufficient. To see an entity "
-            "the way the presented ones are shown, call "
-            f"{VerifyFunction.SHOW_ENTITIES} instead of querying its triples.\n"
-        )
+        steps.append(
+            "Where the given context is insufficient, explore the ontologies with the built-in "
+            "functions. To see an entity the way the presented ones are shown, call "
+            f"{VerifyFunction.SHOW_ENTITIES} instead of querying its triples."
+            )
         notes = (
             f"Note that you only have {config.max_steps} "
             "steps to take your decision. After this, the program "
@@ -324,30 +328,27 @@ def verify_prompt(competitors: bool, agentic: bool, config: GraspConfig) -> str:
 
     if competitors:
         outline = (
-            "You are presented a group of similar entities, "
-            "coming from two distinct ontologies. Each entity "
-            "is presented with its relevant context within "
-            "its ontology. Decide which pairs of a source and "
-            "a target entity are equivalent, if any."
+            "You are presented a group of similar entities from the two ontologies, "
+            "each with its relevant context within its ontology. Decide which pairs "
+            "of a source and a target entity are equivalent, if any."
         )
-        further_steps += f"- Call '{VerifyFunction.SET_VERDICT}' to establish your decision."
+        steps.append(f"Establish your decision by calling '{VerifyFunction.SET_VERDICT}'.")
     else:
         outline = (
-            "You are presented a pair of entities from "
-            "two distinct ontologies with their relevant context "
-            "within their ontologies. Your task is to verify whether "
-            "they constitute a true equivalence."
+            "You are presented a pair of entities from the two ontologies, each with "
+            "its relevant context within its ontology. Your task is to verify whether "
+            "they are equivalent."
         )
-        further_steps += (
-            f"- establish your decision by calling '{VerifyFunction.ACCEPT}', "
+        steps.append(
+            f"Establish your decision by calling '{VerifyFunction.ACCEPT}', "
             f"'{VerifyFunction.REJECT}' or '{VerifyFunction.UNSURE}'."
         )
-    prompt = (
+    prompt = add_equivalence_condition(add_judge_common(
         load_prompt("verify_task.txt")
         .replace(TASK_OUTLINE_PLACEHOLDER, outline)
-        .replace(FURTHER_STEPS_PLACEHOLDER, further_steps)
+        .replace(STEPS_PLACEHOLDER, "\n".join(f"{number}. {step}" for number, step in enumerate(steps, start=1)))
         .replace(STEP_NOTES_PLACEHOLDER, notes)
-        )
+        ), config)
     return fill_function_name_placeholders(prompt, VerifyFunction)
 
 
@@ -411,10 +412,7 @@ class OMVerifyTask(GraspTask):
     state: VerifyState
 
     def system_information(self) -> str:
-        prompt = add_equivalence_condition(
-            verify_prompt(self.state.competitors, self.state.agentic, self.config),
-            self.config
-            )
+        prompt = verify_prompt(self.state.competitors, self.state.agentic, self.config)
 
         task_instructions = load_task_instructions(self.config)
         if task_instructions:
