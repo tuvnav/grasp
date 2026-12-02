@@ -32,14 +32,6 @@ class ValueRow:
     raw_projection_value: str   # normalized keys are derived in value_comparison
     value_language: str | None   # language tag of a literal, if any (multilingual tracks)
 
-    @property
-    def primary(self) -> bool:
-        """
-        Whether the value is a name (the others only block ambiguous matches).
-        Only for anchor task.
-        """
-        return self.role_name == "names"
-
 
 # the entities of a side that are not matched yet
 POPULATION_REST = "rest"

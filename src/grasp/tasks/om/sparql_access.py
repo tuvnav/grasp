@@ -128,8 +128,15 @@ def make_sparql_prologue(prefixes: dict[str, str]) -> str:
         )
 
 
+# escapes of a SPARQL string literal (ECHAR); the backslash first
+LITERAL_ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+
+
 def sparql_literal(text: str) -> str:
-    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    """A SPARQL string literal of the text, with quotes, backslashes and line breaks escaped."""
+    for character, escape in LITERAL_ESCAPES.items():
+        text = text.replace(character, escape)
+    return '"' + text + '"'
 
 
 def values_clause(var: str, iris: Iterable[str]) -> str:
@@ -173,25 +180,26 @@ def as_batched_values_blocks(iris: Iterable[IRI]) -> Iterable[str]:
 
 def prepare_query(manager: KgManager, sparql: str) -> str:
     """
-    The query with fixed prefixes. Large VALUES blocks 
-    (sparql_access/values.py) are put in only afterwards: 
-    the prefix fixing parses the query, and a parse of
-    thousands of VALUES entries exceeds Python's recursion limit.
+    The query with fixed prefixes. Large VALUES blocks (placeholders of
+    values_clause and as_batched_values_blocks) are put in only afterwards:
+    the prefix fixing parses the query, and a parse of thousands of VALUES
+    entries exceeds Python's recursion limit.
     """
     return expand_values_blocks(manager.fix_prefixes(sparql))
 
 
 def stream_rows(manager: KgManager, sparql: str) -> Iterator[dict]:
     """
-    Layed out to handle big KGs later without the need to fundamentally
-    refactor the whole code.
+    The rows of a SELECT query, streamed (for large results). A failure is a
+    ValueError with the message for the LLM (query_failure_message); the
+    server's errors arrive as ValueError or RuntimeError.
     """
     try:
         yield from stream_json(
             manager.endpoint, prepare_query(manager, sparql),
             manager.params, manager.headers, manager.auth
         )
-    except ValueError as error:
+    except (ValueError, RuntimeError) as error:
         raise ValueError(query_failure_message(error)) from error
 
 

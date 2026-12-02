@@ -673,19 +673,6 @@ def evaluate_merged_candidates(
     )
 
 
-def strata_of(venn_index: VennIndex) -> list[Stratum]:
-    """
-    Output sorted by size of stratum.
-    """
-    return sorted([
-        Stratum(
-            families=families, pairs=pairs
-            ) for families, pairs in venn_index.items()
-        ],
-        key=lambda stratum: len(stratum.pairs)
-        )
-
-
 def run_names(
         run_ensemble: RunEnsemble,
         runs: dict[str, tuple[Generator, StrategyResult]]
@@ -788,12 +775,6 @@ def join_families(run_ensemble: RunEnsemble, runs: dict[str, tuple[Generator, St
     return run_ensemble.model_copy(update={"runs": [
         run.model_copy(update={"family": family_by_run[run.run_id]}) for run in run_ensemble.runs
         ]})
-
-
-def build_verification_strata(
-        merged_candidates: MergedCandidates
-        ) -> list[Stratum]:
-    return strata_of(merged_candidates.venn_index)
 
 
 def families_by_pair(venn_index: VennIndex) -> dict[EntityPairKey, frozenset[str]]:

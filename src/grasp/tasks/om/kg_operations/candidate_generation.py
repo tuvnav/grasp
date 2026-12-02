@@ -135,10 +135,6 @@ def retrieve_linked_entities(
     return linked_entities & members
 
 
-def distinct_entities(rows: list[ValueRow]) -> set[IRI]:
-    return {row.entity for row in rows}
-
-
 def group_value_rows_by_entity(
     rows: list[ValueRow]
         ) -> dict[IRI, list[ValueRow]]:
@@ -547,24 +543,6 @@ def compare_value_indices_by_vectors(
     source_vectors, target_vectors = vectorize_texts(source_texts, target_texts, vectorizer, model_name)
     text_pairs = find_nearest_text_pairs(source_vectors, target_vectors, neighbours_per_text)  # {(i, j): cosine}
     return text_pairs_to_entity_pairs(text_pairs, source_texts, target_texts, source_index, target_index, max_entity_pairs_per_bucket)
-
-
-def entity_pairs_by_entity[P: EntityPair](
-        entity_pairs: EntityPairIndex[P],
-        ) -> dict[EntityKey, list[P]]:
-    """
-    Returns an index mapping from an entity (with its side: the same IRI may
-    occur in both KGs) to all pair-objects it is involved in. The number of
-    entries under one entity is the number of entities of the other side it
-    matches, on any level.
-    """
-    entity_pairs_per_entity: dict[EntityKey, list[P]] = {}
-    for entity_pair in entity_pairs.values():
-        for side in SIDES:
-            entity_pairs_per_entity.setdefault(
-                (side, entity_pair.get_entity(side)), []
-                ).append(entity_pair)
-    return entity_pairs_per_entity
 
 
 def partitions_compete(

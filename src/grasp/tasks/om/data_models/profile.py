@@ -257,7 +257,11 @@ DEFAULT_STRUCTURE_RELATIONS = [
             # O the disjoint union of A, B: A below O
             f"?o <{_OWL}disjointUnionOf>/{_RDF_LIST} ?s . FILTER(isIRI(?s))",
             ]),
-    _structure("subproperty_of", StructureRelationKind.SUBSUMPTION, [_RDFS + "subPropertyOf"]),
+    _structure(
+        "subproperty_of",
+        StructureRelationKind.SUBSUMPTION,
+        [_RDFS + "subPropertyOf"]
+        ),
     # skos:broader is not transitive by the SKOS specification, only skos:broaderTransitive
     _structure(
         "broader", StructureRelationKind.SUBSUMPTION, [_SKOS + "broader"],
@@ -693,8 +697,7 @@ def entities_by_effective_roles(
 
 def check_structure_relations(relations: list[StructureRelation]) -> list[str]:
     """
-    Problems of a list of structure relations: duplicate names, inverse_of
-    naming no relation of the list, or inverses that do not point back.
+    Problems of a list of structure relations: duplicate names.
     """
     problems = []
     by_name: dict[str, StructureRelation] = {}
@@ -875,12 +878,6 @@ class KgProfile(BaseModel):
     def excluded_group_membership_sparqls(self) -> list[str]:
         return [group.definition.membership_sparql for group in self.groups if group.excluded]
 
-    def with_group(self, group: GroupProfile | GroupDefinition) -> "KgProfile":
-        """A copy with the group appended."""
-        copied = self.model_copy(deep=True)
-        copied.append_group(group)
-        return copied
-
     def with_replaced_group(self, group: GroupProfile) -> "KgProfile":
         """A copy with the group of the same name replaced by this one."""
         self.get_group(group.name)
@@ -889,21 +886,6 @@ class KgProfile(BaseModel):
 
     def has_group(self, group_name: str) -> bool:
         return group_name in self.group_names()
-
-    def append_group(self, group: GroupDefinition | GroupProfile):
-        match group:
-            case GroupDefinition():
-                group_profile = GroupProfile(definition=group)
-            case GroupProfile():
-                group_profile = group
-            case _:
-                raise TypeError(f"Expected GroupDefinition or GroupProfile, got {type(group)}")
-        if self.has_group(group_profile.name):
-            raise ValueError(
-                f"{group_profile.name} already exists in this knowledge graph."
-                f" Please choose a new name. Already existing: {self.group_names()}"
-                )
-        self.groups.append(group_profile)
 
 
 class ProfileStageOutput(BaseModel):
@@ -984,12 +966,6 @@ def describe_structure_relation_heading(relation: StructureRelation) -> str:
     return f"'{relation.name}' ({relation.kind.value}: {RELATION_READINGS[relation.kind]}{algebra})"
 
 
-def describe_structure_relation(relation: StructureRelation) -> str:
-    """The relation in one line (e.g. in the role overview of the profile stages)."""
-    return (f"{describe_structure_relation_heading(relation)}: "
-            f"{describe_predicate_pattern(relation.predicate_pattern)}")
-
-
 def describe_roles(roles: PredicateRoles) -> list[Item]:
     """Each role and structure relation with its predicates and patterns below it."""
     items = [
@@ -1003,6 +979,54 @@ def describe_roles(roles: PredicateRoles) -> list[Item]:
         for relation in roles.structure
         ]
     return items
+
+
+LOCAL_NAME_DESCRIPTIONS = {
+    LocalNameType.LABEL: "local names of its IRIs are names",
+    LocalNameType.CODE: "local names of its IRIs are codes",
+    LocalNameType.OTHER: "local names of its IRIs are mixed (names and codes)",
+}
+
+
+def describe_role_elements(elements: Iterable[RoleElement]) -> list[str]:
+    """
+    Role elements in short, one line per role or structure relation, e.g.
+    "codes: http://x/registry" or "'subclass_of' (subsumption, not transitive):
+    rdfs:subClassOf"; changed properties of a relation in the parentheses.
+    """
+    texts_by_role: dict[str, list[str]] = {}
+    properties_by_role: dict[str, str] = {}
+    for element in sorted(elements, key=role_element_order):
+        role = f"'{element.role_name}'" if element.is_structure_relation else element.role_name
+        texts_by_role.setdefault(role, [])
+        if isinstance(element.definition, RelationProperties):
+            properties = element.definition
+            properties_by_role[role] = (
+                f"{properties.kind.value}, {'transitive' if properties.transitive else 'not transitive'}"
+                + (", symmetric" if properties.symmetric else ""))
+        elif element.kind == RoleElementKind.PREDICATE:
+            texts_by_role[role].append(short_iri(element.definition))
+        else:
+            texts_by_role[role].append(f"`{element.definition}`")
+    return [
+        role + (f" ({properties_by_role[role]})" if role in properties_by_role else "")
+        + (f": {', '.join(texts)}" if texts else "")
+        for role, texts in texts_by_role.items()
+        ]
+
+
+def describe_group_details(group: GroupProfile) -> list[Item]:
+    """What stage e decided about a group: its local names and where its roles deviate."""
+    details = []
+    if group.local_name_type is not None:
+        details.append(Item(LOCAL_NAME_DESCRIPTIONS[group.local_name_type]))
+    if group.added:
+        details.append(Item("roles in addition to those of the knowledge graph:",
+                            [Item(text) for text in describe_role_elements(group.added)]))
+    if group.removed:
+        details.append(Item("roles of the knowledge graph not used here:",
+                            [Item(text) for text in describe_role_elements(group.removed)]))
+    return details
 
 
 def describe_profile(profile: KgProfile, findings: bool = True) -> Section:
@@ -1056,7 +1080,11 @@ def describe_profile(profile: KgProfile, findings: bool = True) -> Section:
         included_groups = ["Group names and features:"]
         excluded_groups = ["Excluded groups:"]
         for group in profile.groups:
+            details = describe_group_details(group)
             if is_partition_copy(group) and not group.excluded:
+                # named above; described only if stage e decided something about it
+                if details:
+                    included_groups.append(Item(f"{group.name} (the partition)", details))
                 continue
             if group.excluded:
                 excluded_groups += [Item(
@@ -1069,7 +1097,8 @@ def describe_profile(profile: KgProfile, findings: bool = True) -> Section:
                     + (f" (part of '{group.definition.parent}')"
                        if group.definition.parent else "")
                     + (f": {group.definition.features}"
-                       if group.definition.features else "")
+                       if group.definition.features else ""),
+                    details
                 )]
         for group_descriptions in (included_groups, excluded_groups):
             groups_content += group_descriptions if len(group_descriptions) > 1 else []

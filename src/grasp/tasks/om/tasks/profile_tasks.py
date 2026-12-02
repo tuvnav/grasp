@@ -181,9 +181,6 @@ class SpaceTask(ProfileStageTask):
     def stage_functions(self) -> list[tuple[dict, Callable[[dict], str]]]:
         return self.space_editor.functions()
 
-    def refers_to_groups(self) -> bool:
-        return False  # partitions and groups come only in later stages
-
     def apply_finish(self, fn_args: dict) -> tuple[KgProfile, str]:
         space = self.space_editor.checked_entity_space()
         profile = self.input_profile.model_copy(

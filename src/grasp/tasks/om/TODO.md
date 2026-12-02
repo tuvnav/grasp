@@ -1,10 +1,14 @@
 ## Unbedingt notwendig
 - Ablation: DEFAULTS ein- und ausschaltbar?
-- UNSURE in Zertifizierung beibehalten oder nicht? Wahrscheinlich rausschmeißen
-- PartnerSearchOutcome wahrscheinlich rausschmeißen   
+- Mappings aus Anchor Task werden zu neuen Kandidaten
 
 ## Optimierungsideen
+- local_name_type rausstreichen
 - "Default canon checked: ..." in Profiling.roles: Als Liste statt Textblock 
+- Tests: benutzt, aber ungetestet und wichtig:
+  - inspect_namespace (Space-Stufe);
+  - set_local_name_type und das Neuaufsetzen nach einer Änderung des Entitätsraums (Revision);
+  - remove_structure_relation (Rollen).
 - CandidateTask für große KGs pro Gruppe?
 - compare_to wieder aufnehmen
 - Erinnerung, dass LLM mehrere Tools pro Runde nutzen kann, wenn es viele Runden lang immer nur einen Tool Call tätigt?
@@ -71,3 +75,17 @@ Skripte (Scripts/om_orchestrator/claude_scripts):
 - simulate_stop_rule.py: Ideen 5–6
 - judge_strata_walk.py: Nachtlauf
 
+
+## Vorschläge anderer Richter als Kandidaten (PROPOSED)
+
+Idee: Paare, die ein Richter nebenbei setzt, kommen in die globale Pareto-Liste der nächsten Kandidatenrunde. Gemeint sind Zuordnungen zwischen Konkurrenten in der Ankerzertifizierung und Paare ohne Fokusentität beim Kandidatenrichter.
+- Bisher landen sie nur als `PROPOSED` im Ledger und werden im Bericht gezählt (`open_proposals`). Keine Stufe liest sie wieder.
+- Umsetzung: Die offenen Vorschläge (`EntityRecord.open_candidates`) bekommen einen eigenen Rang im Ranking-Tupel, neben ihren Signalen aus den Strategieläufen.
+  - Damit landen sie in Schicht 1 und werden vom Kandidatenrichter noch einmal einzeln begutachtet.
+  - Begründung: Wenn ein anderer Richter das Paar für plausibel hielt, sollte es noch einmal angesehen werden.
+- Daten (Stand 30.11.):
+  - Ankerzertifizierung KG: 0 Vorschläge. Nur 8 von 1479 Urteilen hatten überhaupt Konkurrenten.
+  - Anatomy: 2 Vorschläge.
+  - Kandidatenrichter, Variante focused (Standard): 0 Vorschläge bei über 600 Einheiten.
+  - Variante clusters: Anatomy 56 Vorschläge bei 36 Einheiten, davon 45 im Gold (80 %; die Fokuspaare liegen bei 97 %). KG 3–4 bei 10 Einheiten, Conference 9 bei 30 Einheiten.
+- Erst umsetzen, wenn eine Konfiguration läuft, die Vorschläge erzeugt (Konkurrenten oder clusters). Mit focused bliebe die Erweiterung wirkungslos.

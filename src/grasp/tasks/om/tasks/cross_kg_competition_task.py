@@ -23,7 +23,7 @@ from grasp.tasks.om.data_models.alignment_state import (
 )
 from grasp.tasks.om.data_models.profile import KgProfile
 from grasp.tasks.om.foundation.configuration import load_task_instructions
-from grasp.tasks.om.foundation.rendering import Section, format_display_content
+from grasp.tasks.om.foundation.rendering import Item, Section, SectionContent, format_display_content
 from grasp.tasks.om.foundation.types import Side
 from grasp.tasks.om.tasks.profile_stage import PartitionEditor
 from grasp.tasks.om.tasks.prompting import fill_function_name_placeholders, load_prompt
@@ -87,6 +87,8 @@ class CrossKgCompetitionTask(GraspTask):
                     )
                 )
         self.alignment_state = alignment_state
+        # without finish, the output keeps these (the default or the pairs of the input)
+        self.default_pairs = list(alignment_state.cross_kg_non_competing_pairs)
         self.partition_editors = {
             side: self.read_partitions(side) for side in SIDES
             }
@@ -119,24 +121,27 @@ class CrossKgCompetitionTask(GraspTask):
                       for name in editor.member_names() if editor.group_sizes.get(name)),
                     ],
                 )))
-        sections.append(
-            format_section(
-                "Partitions of the two knowledge graphs that do not compete",
-                self.format_cross_kg_pairs())
-            )
+        sections.append(self.format_cross_kg_pairs())
         return "\n\n".join(sections)
 
     def format_cross_kg_pairs(self) -> str:
+        """The pairs that do not compete, as a section."""
         pairs = self.alignment_state.cross_kg_non_competing_pairs
+        content: list[SectionContent]
         if pairs:
-            return "Source partition - target partition:\n" + "\n".join(
-                f"  {pair.source_partition} - {pair.target_partition}: {pair.reason} [{pair.set_by}]" for pair in pairs)
-        source_names = self.alignment_state.source_kg_profile.partition_names()
-        target_names = self.alignment_state.target_kg_profile.partition_names()
-        if PROPERTY_PARTITION in source_names and PROPERTY_PARTITION in target_names:
-            return "None: all partitions of the two knowledge graphs compete."
-        return ("None: all partitions of the two knowledge graphs compete. There is no default, as the "
-                f"partitions are cut differently (not both knowledge graphs have a partition {PROPERTY_PARTITION}).")
+            content = ["Source partition - target partition:", *(
+                Item(f"{pair.source_partition} - {pair.target_partition}: {pair.reason} [{pair.set_by}]")
+                for pair in pairs)]
+        else:
+            source_names = self.alignment_state.source_kg_profile.partition_names()
+            target_names = self.alignment_state.target_kg_profile.partition_names()
+            content = ["None: all partitions of the two knowledge graphs compete." + (
+                "" if PROPERTY_PARTITION in source_names and PROPERTY_PARTITION in target_names
+                else " There is no default, as the partitions are cut differently (not both knowledge "
+                f"graphs have a partition {PROPERTY_PARTITION}).")]
+        return format_display_content(
+            Section("Partitions of the two knowledge graphs that do not compete", content)
+            )
 
     # --- functions ---
 
@@ -185,13 +190,16 @@ class CrossKgCompetitionTask(GraspTask):
         source_partition, target_partition = fn_args.get("source_partition"), fn_args.get("target_partition")
         if not isinstance(source_partition, str) or not isinstance(target_partition, str):
             raise FunctionCallException("source_partition and target_partition are required")
+        reason = fn_args.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            raise FunctionCallException("A reason is required: why the two partitions do or do not compete")
         try:
             if fn_args.get("compete"):
                 self.alignment_state.allow_competition(Side.SOURCE, source_partition, Side.TARGET, target_partition)
             else:
                 self.alignment_state.forbid_competition(
                     Side.SOURCE, source_partition, Side.TARGET, target_partition,
-                    reason=fn_args.get("reason") or "", set_by=TASK_SET_BY,
+                    reason=reason, set_by=TASK_SET_BY,
                     )
         except ValueError as e:
             raise FunctionCallException(str(e)) from e
@@ -240,5 +248,8 @@ class CrossKgCompetitionTask(GraspTask):
         return CrossKgCompetitionOutput(
             finished=self.finished,
             rationale=self.rationale,
-            non_competing_pairs=self.alignment_state.cross_kg_non_competing_pairs,
+            # without finish the pairs of the setup, not a half-done decision
+            non_competing_pairs=(
+                self.alignment_state.cross_kg_non_competing_pairs if self.finished else self.default_pairs
+                ),
         ).model_dump(mode="json")

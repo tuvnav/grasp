@@ -99,8 +99,10 @@ def save_embedding_cache(model_name: str, cache: dict[str, np.ndarray]) -> None:
 
 
 def embed_texts(texts: list[str], model_name: str) -> np.ndarray:
-    """Embedding vectors of the texts, one row each, L2-normalized. Only texts
-    not in the cache of the model are embedded."""
+    """
+    Embedding vectors of the texts, one row each, L2-normalized. Only texts
+    not in the cache of the model are embedded.
+    """
     if not texts:
         return np.zeros((0, 0), dtype=np.float32)
     cache = load_embedding_cache(model_name)
@@ -128,7 +130,9 @@ def vectorize_texts(
     """
     The vectors of the texts of both sides: row i of the first matrix belongs to
     source_texts[i], row j of the second to target_texts[j]. model_name: only for
-    the embedding vectorizer (None: DEFAULT_EMBEDDING_MODEL).
+    the embedding vectorizer (None: DEFAULT_EMBEDDING_MODEL). Both lists must be
+    non-empty and hold no empty texts (the callers filter them: TF-IDF raises
+    on an empty list or an empty vocabulary).
     """
     if vectorizer == "embedding":
         model_name = model_name or DEFAULT_EMBEDDING_MODEL
