@@ -147,20 +147,29 @@ def fixed_stop_rule(size: int, params: CertificationParams) -> StopRule:
     return decide
 
 
+def wald_bounds(params: CertificationParams) -> tuple[float, float]:
+    """
+    The (lower, upper) bounds of Wald's test on log(P(verdicts | q_max) /
+    P(verdicts | q_good)). Rejecting the stratum decides for q_max, so Wald's
+    error of the first kind is beta (a good stratum rejected) and that of the
+    second kind alpha (a bad stratum accepted): upper bound
+    log((1 - alpha) / beta), lower bound log(alpha / (1 - beta)).
+    """
+    return math.log(params.alpha / (1 - params.beta)), math.log((1 - params.alpha) / params.beta)
+
+
 def sequential_stop_rule(params: CertificationParams) -> StopRule:
     """
     Wald's sequential probability ratio test on the apparent rates: each
     reject adds log(q_max / q_good), each other counted verdict
     log((1 - q_max) / (1 - q_good)); the stratum is rejected at the upper
-    bound log((1 - beta) / alpha), accepted at the lower bound
-    log(beta / (1 - alpha)). Without a decision until the end of the stratum,
-    every pair has been judged.
+    bound, accepted at the lower bound (wald_bounds). Without a decision until
+    the end of the stratum, every pair has been judged.
     """
     apparent = plan_on_apparent_rates(params)
     reject_step = math.log(apparent.p_max / apparent.p_good)
     accept_step = math.log((1 - apparent.p_max) / (1 - apparent.p_good))
-    upper_bound = math.log((1 - params.beta) / params.alpha)
-    lower_bound = math.log(params.beta / (1 - params.alpha))
+    lower_bound, upper_bound = wald_bounds(params)
 
     def decide(num_counted: int, num_rejects: int) -> StopDecision:
         log_likelihood_ratio = (
@@ -196,14 +205,14 @@ def expected_judgments(size: int, params: CertificationParams) -> float:
             return float(size if plan is None else plan[0])
         case "sequential":
             apparent = plan_on_apparent_rates(params)
-            upper_bound = math.log((1 - params.beta) / params.alpha)
-            lower_bound = math.log(params.beta / (1 - params.alpha))
+            lower_bound, upper_bound = wald_bounds(params)
             drift = (
                 apparent.p_good * math.log(apparent.p_max / apparent.p_good)
                 + (1 - apparent.p_good) * math.log((1 - apparent.p_max) / (1 - apparent.p_good))
                 )
+            # a good stratum is rejected with probability beta
             average_sample_number = (
-                (1 - params.alpha) * lower_bound + params.alpha * upper_bound
+                (1 - params.beta) * lower_bound + params.beta * upper_bound
                 ) / drift
             return min(float(size), average_sample_number)
 
