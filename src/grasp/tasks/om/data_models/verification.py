@@ -88,14 +88,14 @@ class Judgment(Verdict):
 class CertificationParams(BaseModel):
     """
     Two-point sampling plan per stratum (hypergeometric): the smallest c, and
-    for it the smallest n, with P(<= c rejects | p_max) <= alpha and
-    P(<= c rejects | p_good) >= 1 - beta. Provisional values, to be revisited.
+    for it the smallest n, with P(<= c rejects | p_max) <= beta and
+    P(<= c rejects | p_good) >= 1 - alpha. Provisional values, to be revisited.
     """
     model_config = ConfigDict(extra="forbid")
     p_good: float = 0.01
     p_max: float = 0.05
-    alpha: float = 0.05
-    beta: float = 0.10
+    alpha: float = 0.10
+    beta: float = 0.05
     p_fn: float = 0.05
     p_fp: float = 0.05
     # how unsure verdicts count: as rejects (conservative) or not at all (the
@@ -229,6 +229,24 @@ class CandidateJudgeVariant(BaseModel):
             "ranked" if self.candidate_order == "pareto" else "shuffled",
             *(["profiles"] if self.profiles else []),
             ])
+
+
+class CandidateStopParams(BaseModel):
+    """
+    Stop rule of a stratum of candidate units (judged in seeded random order):
+    after min_units judged units, stop as soon as the apparent yield (units
+    with a partner set for a focus entity / judged units) falls below
+    max(2 p_fp, 1 / max_judge_calls_per_pair). 2 p_fp: the stratum's pairs
+    are more likely wrong than right (p_fp: the share of units without a true
+    partner for which the judge sets one anyway); 1 / max_judge_calls_per_pair:
+    a pair costs more judge calls than that. Derived and simulated in
+    claude_scripts/simulate_stop_rule.py.
+    """
+    model_config = ConfigDict(extra="forbid")
+    min_units: int = 10
+    p_fp: float = 0.06
+    max_judge_calls_per_pair: int = 10
+    seed: int = 0
 
 
 class UnitJudgment(BaseModel):

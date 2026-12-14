@@ -4,6 +4,7 @@ task, which judges one pair per run.
 
 - sampling_plan and the stop rules: when a stratum is accepted or rejected,
   planned on the reject rates an imperfect judge sees
+- stops_stratum: the stop rule of a stratum of candidate units
 - run_one_shot: the one-shot judge, a single model call outside the GRASP loop
 - certify_stratum: fixed random order, counting, stop rule, certified pairs
 - certify: all strata of an alignment state
@@ -33,6 +34,7 @@ from grasp.tasks.om.data_models.alignment_state import AlignmentState
 from grasp.tasks.om.data_models.candidates import Stratum
 from grasp.tasks.om.data_models.verification import (
     RECALL_STRATA,
+    CandidateStopParams,
     CandidatesOf,
     CertificationParams,
     CertificationResult,
@@ -83,21 +85,21 @@ class JudgeUnavailableError(RuntimeError):
 
 def sampling_plan(size: int, params: CertificationParams) -> tuple[int, int] | None:
     """(n, c): the smallest acceptance number c, and for it the smallest sample
-    size n, with P(<= c rejects | p_max) <= alpha (a bad stratum is accepted
-    rarely) and P(<= c rejects | p_good) >= 1 - beta (a good stratum is rejected
+    size n, with P(<= c rejects | p_max) <= beta (a bad stratum is accepted
+    rarely) and P(<= c rejects | p_good) >= 1 - alpha (a good stratum is rejected
     rarely). None if only n = N would do: then every anchor is judged."""
     bad = max(1, math.ceil(params.p_max * size))
     good = math.floor(params.p_good * size)
     for c in range(size):
-        # smallest n for the alpha condition; P(<= c | bad) falls with n
+        # smallest n for the beta condition; P(<= c | bad) falls with n
         n = next(
-            (n for n in range(c + 1, size) if hypergeom.cdf(c, size, bad, n) <= params.alpha),
+            (n for n in range(c + 1, size) if hypergeom.cdf(c, size, bad, n) <= params.beta),
             None,
         )
         if n is None:
             return None
         # a larger n only lowers P(<= c | good), so try the next c if it fails
-        if hypergeom.cdf(c, size, good, n) >= 1 - params.beta:
+        if hypergeom.cdf(c, size, good, n) >= 1 - params.alpha:
             return n, c
     return None
 
@@ -150,12 +152,18 @@ def fixed_stop_rule(size: int, params: CertificationParams) -> StopRule:
 def wald_bounds(params: CertificationParams) -> tuple[float, float]:
     """
     The (lower, upper) bounds of Wald's test on log(P(verdicts | q_max) /
-    P(verdicts | q_good)). Rejecting the stratum decides for q_max, so Wald's
-    error of the first kind is beta (a good stratum rejected) and that of the
-    second kind alpha (a bad stratum accepted): upper bound
-    log((1 - alpha) / beta), lower bound log(alpha / (1 - beta)).
+    P(verdicts | q_good)), as in the literature: H0 is a good stratum, so
+    alpha is the risk of rejecting a good stratum and beta that of accepting
+    a bad one; upper bound log((1 - beta) / alpha), lower bound
+    log(beta / (1 - alpha)).
     """
-    return math.log(params.alpha / (1 - params.beta)), math.log((1 - params.alpha) / params.beta)
+    return math.log(params.beta / (1 - params.alpha)), math.log((1 - params.beta) / params.alpha)
+
+
+def stops_stratum(num_judged: int, num_with_partner: int, params: CandidateStopParams) -> bool:
+    """Whether the judging of a stratum of candidate units stops (CandidateStopParams)."""
+    bar = max(2 * params.p_fp, 1 / params.max_judge_calls_per_pair)
+    return num_judged >= params.min_units and num_with_partner / num_judged < bar
 
 
 def sequential_stop_rule(params: CertificationParams) -> StopRule:
@@ -210,9 +218,9 @@ def expected_judgments(size: int, params: CertificationParams) -> float:
                 apparent.p_good * math.log(apparent.p_max / apparent.p_good)
                 + (1 - apparent.p_good) * math.log((1 - apparent.p_max) / (1 - apparent.p_good))
                 )
-            # a good stratum is rejected with probability beta
+            # a good stratum is rejected with probability alpha
             average_sample_number = (
-                (1 - params.beta) * lower_bound + params.beta * upper_bound
+                (1 - params.alpha) * lower_bound + params.alpha * upper_bound
                 ) / drift
             return min(float(size), average_sample_number)
 
