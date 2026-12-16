@@ -12,7 +12,7 @@ Order (select_<...>_candidates):
        selection.mutual_only
 """
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 import dataclasses
 import math
 import random
@@ -603,6 +603,11 @@ def flatten_layers(layers: list[list[list[IRI]]]) -> list[IRI]:
         ]
 
 
+def tied_best_candidates(layers: list[list[list[IRI]]]) -> list[IRI]:
+    """The candidates of the first non-empty sublayer (tied on the best rank)."""
+    return next((sublayer for layer in layers for sublayer in layer if sublayer), [])
+
+
 def only_best_candidate(layers: list[list[list[IRI]]]) -> IRI | None:
     """
     The candidate alone in the first sublayer of the first layer, if one.
@@ -803,17 +808,21 @@ def families_by_pair(venn_index: VennIndex) -> dict[EntityPairKey, frozenset[str
     return {pair: families for families, pairs in venn_index.items() for pair in pairs}
 
 
-def layers_within_budget(layers: list[list[IRI]], budget: int) -> list[list[IRI]]:
+def layers_within_budget(
+        layers: list[list[IRI]], budget: int, preferred: Collection[IRI] = frozenset()
+        ) -> list[list[IRI]]:
     """
     Whole layers in rank order while they fit into the budget; no worse layer
     follows one that did not fit. The first layer is always taken, cut to the
-    budget if it is larger (its candidates are sorted by IRI).
+    budget if it is larger: the preferred candidates first (the round's own,
+    which made the entity a unit), then by IRI.
     """
     taken: list[list[IRI]] = []
     size = 0
     for layer in layers:
         if taken and size + len(layer) > budget:
             break
+        layer = sorted(layer, key=lambda candidate: candidate not in preferred)  # stable: IRI order kept
         taken.append(layer[:budget - size])
         size += len(taken[-1])
     return taken
@@ -828,15 +837,18 @@ def build_judging_units(
     """
     The units of the candidate judging, each with its stratum (for the
     evaluation only): every mutual pair (each entity the other's only best
-    candidate) with both lists, and every entity with a cut list of this
-    round, on both sides, alone (so an entity of a mutual pair is judged three
-    times: conflicts between the judgments are information). The list of a
+    candidate) with both lists, and every other entity with a cut list of
+    this round, on both sides, alone. An entity of a mutual pair is judged
+    once, in the pair (its judge sees both lists and may set another partner
+    for either entity; in the pilot, the pair and the two single units never
+    disagreed), and lies in exactly one stratum. The list of a
     focus entity holds every candidate the strategies found so far, this and
     earlier stages (candidate_layers_of: the global Pareto layers over all
     runs), whole layers up to max_listed_candidates, each candidate with its
     layer and the evidence of every run that found it (evidence_of). The
     units and their strata come from this round's cut lists: stratum = kind/
-    cell of the best pair/length class of the cut list, e.g.
+    cell of the best pairs (the families of all tied best candidates
+    together, not one of them by IRI order)/length class of the cut list, e.g.
     "source/key+vector/2-3".
     """
     layers_by_entity = merged_candidates.pareto_layers_by_entity
@@ -844,7 +856,8 @@ def build_judging_units(
 
     def get_listed_candidates(side: Side, entity: IRI) -> list[ListedCandidate]:
         """
-        The global layers within the budget, each candidate with its evidence.
+        The global layers within the budget (the round's candidates first if
+        the first layer is cut), each candidate with its evidence.
         """
         signales_by_candidate = get_candidate_signals_of(side, entity)
         return [
@@ -856,7 +869,8 @@ def build_judging_units(
             for layer_number, layer in enumerate(
                 layers_within_budget(
                     get_candidate_layers_of(side, entity),
-                    max_listed_candidates
+                    max_listed_candidates,
+                    frozenset(flatten_layers(layers_by_entity.get((side, entity), [])))
                     ),
                 start=1
                 )
@@ -870,39 +884,49 @@ def build_judging_units(
             candidates=get_listed_candidates(side, entity)
             )
 
-    def venn_cell_name(side: Side, entity: IRI, candidate: IRI) -> str:
-        return "+".join(sorted(venn_cell_by_pair.get(
-            to_source_target_pair(side, entity, candidate), frozenset()
-            )))
+    def venn_cell_name(side: Side, entity: IRI, candidates: Iterable[IRI]) -> str:
+        """The families that found the pairs of the entity with the candidates, together."""
+        return "+".join(sorted(frozenset().union(*(
+            venn_cell_by_pair.get(to_source_target_pair(side, entity, candidate), frozenset())
+            for candidate in candidates
+            ))))
 
-    judging_units: list[tuple[JudgingUnit, str]] = []
+    mutual_pairs = [
+        (entity, best_candidate)
+        for (side, entity), layers in sorted(layers_by_entity.items())
+        if Side(side) == Side.SOURCE
+        and (best_candidate := only_best_candidate(layers)) is not None
+        and only_best_candidate(layers_by_entity.get((Side.TARGET, best_candidate), [])) == entity
+        ]
+    in_mutual_pair = {
+        (side, entity)
+        for pair in mutual_pairs
+        for side, entity in zip(SIDES, pair)
+        }
+
+    judging_units: list[tuple[JudgingUnit, str]] = [
+        (
+            JudgingUnit(focus=[
+                focus_entity(Side.SOURCE, source_entity),
+                focus_entity(Side.TARGET, target_entity)
+                ]),
+            f"mutual/{venn_cell_name(Side.SOURCE, source_entity, [target_entity])}"
+            )
+        for source_entity, target_entity in mutual_pairs
+        ]
 
     for (side, entity), layers in sorted(layers_by_entity.items()):
         candidates = flatten_layers(layers)
 
-        if not candidates:
+        if not candidates or (Side(side), entity) in in_mutual_pair:
             continue
 
         judging_units.append((
             JudgingUnit(
                 focus=[focus_entity(side, entity)]),
-            f"{Side(side).value}/{venn_cell_name(side, entity, candidates[0])}/{list_length_class(len(candidates))}"
+            f"{Side(side).value}/{venn_cell_name(side, entity, tied_best_candidates(layers))}"
+            f"/{list_length_class(len(candidates))}"
             ))
-
-        best_candidate = only_best_candidate(layers)
-
-        if Side(side) == Side.SOURCE and best_candidate is not None:
-
-            partner_layers = layers_by_entity.get((Side.TARGET, best_candidate), [])
-            if only_best_candidate(partner_layers) == entity:
-                judging_units.append((
-                    JudgingUnit(
-                        focus=[
-                            focus_entity(Side.SOURCE, entity),
-                            focus_entity(Side.TARGET, best_candidate)
-                            ]),
-                    f"mutual/{venn_cell_name(side, entity, best_candidate)}"
-                    ))
     return judging_units
 
 
@@ -1181,7 +1205,7 @@ def new_outcome(
         ) -> FamilyRoundOutcome:
     return FamilyRoundOutcome(
         family=family, strategy_types=sorted(strategy_types), stage=stage, round=round_number,
-        num_pairs_by_strength={}, num_pairs_of_this_family_only=0, checked=0, rejected=0,
+        num_pairs_by_strength={}, num_pairs_of_this_family_only=0, checked=0, accepted=0,
         )
 
 
@@ -1236,7 +1260,7 @@ def anchor_round_outcomes(
             outcome = outcomes[family]
             add_pairs(outcome, strength, decision.size, len(families) == 1)
             outcome.checked += decision.counted
-            outcome.rejected += decision.rejects
+            outcome.accepted += decision.counted - decision.rejects
     return sorted_by_pairs(outcomes.values())
 
 
@@ -1247,8 +1271,9 @@ def candidate_round_outcomes(
     """
     Per strategy family of a candidate round: the pairs of the cut lists by
     their strength in the family (the Venn cells), those it alone found, the
-    pairs of a judged unit's lists (checked) and of them those no judge set
-    (rejected). A pair of several families counts for each.
+    pairs of a judged unit's lists (checked) and of them those a judge set
+    (accepted; the others are not counted as rejected: a list of five with
+    one partner is a success). A pair of several families counts for each.
     """
     ensemble = merged_candidates.run_ensemble
     outcomes = {
@@ -1274,5 +1299,5 @@ def candidate_round_outcomes(
             add_pairs(outcome, strength, 1, len(families) == 1)
             if pair in checked:
                 outcome.checked += 1
-                outcome.rejected += pair not in accepted
+                outcome.accepted += pair in accepted
     return sorted_by_pairs(outcomes.values())

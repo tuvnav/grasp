@@ -637,14 +637,16 @@ def estimate_recall(
         stratum_sizes: dict[str, int],
         judged_by_stratum: dict[str, int],
         found_by_stratum: dict[str, int],
-        params: RecallParams
+        params: RecallParams,
+        unfinished_by_stratum: dict[str, int] | None = None
         ) -> RecallEstimate:
     """
     The stratified estimate: missed = sum of size * found / judged per
     stratum; its upper bound from the strata's exact (hypergeometric) upper
     bounds, each at the Bonferroni level (1 - confidence) / strata, so that
     all hold together with the confidence (conservative). A stratum not
-    judged counts wholly, one judged completely exactly.
+    judged counts wholly, one judged completely exactly. unfinished: of the
+    found, those whose judge did not finish (reported only).
     """
     strata = [stratum for stratum, size in stratum_sizes.items() if size]
     stratum_confidence = 1 - (1 - params.confidence) / max(len(strata), 1)
@@ -653,6 +655,7 @@ def estimate_recall(
         size, judged, found = stratum_sizes[stratum], judged_by_stratum.get(stratum, 0), found_by_stratum.get(stratum, 0)
         estimates.append(RecallStratumEstimate(
             stratum=stratum, size=size, judged=judged, found=found,
+            unfinished=(unfinished_by_stratum or {}).get(stratum, 0),
             estimated_missed=size * found / judged if judged else float(size),
             missed_upper=missed_upper_bound(found, judged, size, stratum_confidence),
             ))

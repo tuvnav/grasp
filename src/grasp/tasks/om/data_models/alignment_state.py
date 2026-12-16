@@ -7,7 +7,6 @@ profiles (the anchor stage later, the candidate stage now):
     equivalences                  the equivalences accepted so far
     rejected_equivalences         the equivalences rejected so far (not proposed again)
     cross_kg_non_competing_pairs  partitions of the two KGs that do not compete
-    skipped                       populations not worth searching
 
 The two equivalence lists are a snapshot of the current decisions: their
 history (who proposed, judged, accepted or rejected what, and why) is kept in
@@ -36,9 +35,6 @@ from grasp.tasks.om.data_models.equivalence import (
 from grasp.tasks.om.data_models.profile import (
     KgProfile,
     WithinKgNonCompetingPartitionPair,
-)
-from grasp.tasks.om.data_models.candidates import (
-    Population,
 )
 from grasp.tasks.om.foundation.types import IRI, EntityKey, Side
 
@@ -70,13 +66,6 @@ class NonCompetingPartition(BaseModel):
     set_by: str
 
 
-class SkippedScope(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    population: Population
-    reason: str
-    set_by: str
-
-
 class AlignmentState(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source_kg_profile: KgProfile
@@ -84,7 +73,6 @@ class AlignmentState(BaseModel):
     equivalences: list[Equivalence] = []
     rejected_equivalences: list[Equivalence] = []
     cross_kg_non_competing_pairs: list[CrossKgNonCompetingPartitionPair] = []
-    skipped: list[SkippedScope] = []
     # per entity its accepted and its rejected equivalences (built from the lists)
     _accepted_by_entity: dict[EntityKey, list[Equivalence]] = PrivateAttr(default_factory=dict)
     _rejected_by_entity: dict[EntityKey, list[Equivalence]] = PrivateAttr(default_factory=dict)

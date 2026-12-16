@@ -1715,14 +1715,15 @@ def format_strategy_history(history: StrategyHistory) -> Section | None:
             f"{outcome.stage}, round {outcome.round}",
             f"{pairs}: {by_strength}; {outcome.num_pairs_of_this_family_only} by this family only",
             str(outcome.checked),
-            f"{outcome.rejected} ({outcome.rejected / outcome.checked:.0%})" if outcome.checked else "-",
+            str(outcome.accepted) if outcome.checked else "-",
             ))
     return Section("Strategy families tried so far", [
         "Strategies on the same values form one family. Per family and round: the pairs it contributed, "
         "by the strength of their evidence; how many of them a judge checked; and how many checked pairs "
-        "a judge did not accept (rejected).",
+        "a judge accepted. A list with several candidates and one partner is a success: "
+        "its other candidates are checked, not wrong.",
         Table(("strategy family (values compared)", "strategy types used", "round", "pairs contributed",
-               "checked by judges", "rejected"), rows),
+               "checked by judges", "accepted"), rows),
         ])
 
 

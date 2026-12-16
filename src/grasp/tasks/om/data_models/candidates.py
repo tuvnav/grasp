@@ -213,9 +213,6 @@ class NeighbourStrategy(BaseModel):
     values: ValuePatterns = ValuePatterns(source=StructureRelationKind.SUBSUMPTION)
     min_witnesses: int = Field(default=1, ge=1)
     witness_weighting: WitnessWeighting = "count"
-    # generate: candidates from the neighbours of matched pairs; corroborate:
-    # only count witnesses for the candidates of other generators
-    mode: Literal["generate", "corroborate"] = "generate"
 
     def value_pattern_source(
             self, side: Side
@@ -869,7 +866,7 @@ class FamilyRoundOutcome(BaseModel):
     num_pairs_by_strength: dict[str, int]  # exact / several_types / one_type -> pairs
     num_pairs_of_this_family_only: int
     checked: int                       # pairs a judge looked at
-    rejected: int                      # checked pairs a judge did not accept
+    accepted: int                      # checked pairs a judge accepted
 
 
 class StrategyHistory(BaseModel):

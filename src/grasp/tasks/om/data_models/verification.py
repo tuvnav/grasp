@@ -207,6 +207,10 @@ class JudgingUnit(BaseModel):
     def is_focus(self, side: Side, entity: IRI) -> bool:
         return any(Side(focus.side) == Side(side) and focus.entity == entity for focus in self.focus)
 
+    def touches_focus(self, source_entity: IRI, target_entity: IRI) -> bool:
+        """The equivalence of the two entities gives a focus entity a partner."""
+        return self.is_focus(Side.SOURCE, source_entity) or self.is_focus(Side.TARGET, target_entity)
+
 
 class CandidateJudgeVariant(BaseModel):
     """How a unit is shown to the judge; the ablation settings."""
@@ -317,8 +321,9 @@ class RecallStratumEstimate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     stratum: str
     size: int                 # unmatched source entities in the stratum
-    judged: int               # sampled and judged to the end
-    found: int                # of them, with a partner found (or unsure)
+    judged: int               # sampled, without an error
+    found: int                # of them, with a partner found, unsure or unfinished
+    unfinished: int = 0       # of the found: the judge did not finish (counted as missed)
     estimated_missed: float   # size * found / judged
     missed_upper: float       # with the upper confidence bound of the share
 
