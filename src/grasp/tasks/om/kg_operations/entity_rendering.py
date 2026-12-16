@@ -15,6 +15,7 @@ rdfs:label and co., which would hide gaps of the profile). Two steps:
 prefetch retrieves (SPARQL, in batches, cached for the whole task), show only
 formats what was retrieved.
 """
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Callable, Iterable, Mapping
 
@@ -240,14 +241,16 @@ def plain_predicates(
         }
 
 
-def membership_predicates(roles: PredicateRoles) -> list[IRI]:
+def membership_branches(roles: PredicateRoles) -> list[str]:
     """
-    The plain predicates of the membership relations: the types of an entity.
+    The alternatives (sparql_branches) of the membership relations: ?o is a
+    type of the entity ?s. Patterns count too: the default instance_of is
+    a pattern only.
     """
     return sorted({
-        predicate for relation in roles.structure
+        branch for relation in roles.structure
         if relation.kind == StructureRelationKind.MEMBERSHIP
-        for predicate in relation.predicate_pattern.predicates
+        for branch in relation.predicate_pattern.sparql_branches()
     })
 
 
@@ -318,7 +321,7 @@ class EntityContext:
 
 
 def retrieve_predicate_usage(
-        manager: KgManager, entity: IRI, type_predicates: list[IRI]
+        manager: KgManager, entity: IRI, type_branches: list[str]
         ) -> PredicateUsage | None:
     term = prepare_identifier_for_sparql(entity, manager.iri_literal_parser)
     rows = select_rows(manager, f"SELECT (COUNT(*) AS ?n) WHERE {{ ?usage_subject {term} ?usage_object }}")
@@ -326,18 +329,18 @@ def retrieve_predicate_usage(
     if not count:
         return None
 
-    type_path = "|".join(f"<{predicate}>" for predicate in type_predicates)
-
     def top_types(position: str) -> list[tuple[IRI, int]]:
-        if not type_predicates:
-            return []
-        return [
-            (IRI(r["t"].value), int(r["n"].value)) for r in select_rows(
-                manager,
-                f"SELECT ?t (COUNT(*) AS ?n) WHERE {{ ?usage_subject {term} ?usage_object . ?{position} {type_path} ?t }} "
-                f"GROUP BY ?t ORDER BY DESC(?n) LIMIT 3",
-            )
-        ]
+        # one query per alternative: a pattern may need ?s bound before it
+        counts: Counter[IRI] = Counter()
+        for branch in type_branches:
+            for row in select_rows(
+                    manager,
+                    f"SELECT ?o (COUNT(*) AS ?n) WHERE {{ ?usage_subject {term} ?usage_object . "
+                    f"BIND(?{position} AS ?s) {branch} FILTER(isIRI(?o)) }} GROUP BY ?o ORDER BY DESC(?n) LIMIT 3",
+                    ):
+                if "o" in row:
+                    counts[IRI(row["o"].value)] += int(row["n"].value)
+        return counts.most_common(3)
 
     literals = select_rows(
         manager, f"SELECT (COUNT(*) AS ?n) WHERE {{ ?usage_subject {term} ?usage_object FILTER(isLiteral(?usage_object)) }}"
@@ -484,7 +487,7 @@ class EntityDisplay:
             iri=entity,
             outgoing=outgoing,
             incoming=incoming,
-            used_as_predicate=retrieve_predicate_usage(self.manager, entity, membership_predicates(roles)),
+            used_as_predicate=retrieve_predicate_usage(self.manager, entity, membership_branches(roles)),
             blank_nodes=retrieve_blank_nodes(self.manager, entity, BLANK_NODE_MAX_DEPTH) if has_blank_nodes else {},
         )
 

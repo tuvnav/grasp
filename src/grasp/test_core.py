@@ -145,3 +145,66 @@ def test_tiny_budgets(max_steps):
     model, output, _ = run(max_steps=max_steps, fraction=0.3)
     assert model.calls[-1] == (["submit"], "required")
     assert output["output"] == {"submitted": True}
+
+
+class TextAnswerModel(FakeModel):
+    """Answers with text instead of a function call in the given steps (it
+    ignores the tool choice, like DeepSeek behind OpenWebUI), otherwise like
+    FakeModel."""
+
+    def __init__(self, config, text_steps: set[int]):
+        super().__init__(config)
+        self.text_steps = text_steps
+
+    def call(self, messages, fns, config=None) -> Response:
+        response = super().call(messages, fns, config)
+        if len(self.calls) in self.text_steps:
+            # distinct texts, otherwise the loop detection would intervene
+            return Response(id=response.id, message=f"I am done ({len(self.calls)}).")
+        return response
+
+
+def run_with(model_factory, max_steps: int, final: bool = True):
+    config = GraspConfig(max_steps=max_steps, budget_warning_fraction=None)
+    task = DummyTask([], config, final=final)
+    model = model_factory(config)
+    original = core.get_task
+    core.get_task = lambda *args, **kwargs: task
+    try:
+        events = list(
+            generate("dummy", "go", config, [], custom_model=model, yield_output=True)
+        )
+    finally:
+        core.get_task = original
+    return model, events
+
+
+def test_a_text_answer_in_the_final_step_gets_a_reminder_and_one_more_step():
+    model, events = run_with(lambda config: TextAnswerModel(config, {4}), max_steps=4)
+    reminders = [e for e in events if e["type"] == "finish_reminder"]
+    assert len(reminders) == 1 and "submit" in reminders[0]["content"]
+    # step 4 (final) answered with text; step 5 is the extra final step: only submit, required
+    assert len(model.calls) == 5 and model.calls[-1] == (["submit"], "required")
+    assert events[-1]["output"] == {"submitted": True}
+
+
+def test_a_text_answer_before_the_final_step_costs_no_extra_step():
+    model, events = run_with(lambda config: TextAnswerModel(config, {2}), max_steps=4)
+    assert len([e for e in events if e["type"] == "finish_reminder"]) == 1
+    assert len(model.calls) == 4 and model.calls[-1] == (["submit"], "required")
+    assert events[-1]["output"] == {"submitted": True}
+
+
+def test_reminders_are_limited():
+    # a model that never calls a function: the run ends after the reminders
+    model, events = run_with(lambda config: TextAnswerModel(config, set(range(1, 20))), max_steps=2)
+    assert len([e for e in events if e["type"] == "finish_reminder"]) == core.MAX_FINISH_REMINDERS
+    assert len(model.calls) == core.MAX_FINISH_REMINDERS + 1
+    assert events[-1]["output"] == {"submitted": False}
+
+
+def test_a_text_answer_ends_a_task_without_final_functions_as_before():
+    model, events = run_with(lambda config: TextAnswerModel(config, {2}), max_steps=4, final=False)
+    assert not [e for e in events if e["type"] == "finish_reminder"]
+    assert len(model.calls) == 2
+    assert events[-1]["output"] == {"submitted": False}

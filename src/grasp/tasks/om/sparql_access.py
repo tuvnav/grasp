@@ -11,7 +11,6 @@ a speaking name (e.g. ?linked, ?usage_subject).
 from collections import Counter, defaultdict
 import json
 import re
-import hashlib
 from dataclasses import dataclass
 from typing import Iterable, Iterator, Sequence
 
@@ -32,7 +31,7 @@ BATCH_SIZE = 5000
 # a query after its prefixes are fixed
 MAX_INLINE_VALUES = 100
 VALUES_PLACEHOLDER_IRI = "urn:grasp-values:"
-VALUES_PLACEHOLDER_INDEX: dict[str, str] = {}
+VALUES_BLOCK_RE = re.compile(r"(VALUES\s+\?\w+\s*\{)([^{}]*)(\})", re.IGNORECASE)
 PREFIX_RE = re.compile(
     r"^\s*PREFIX\s+([^:\s]*):\s*<([^>]*)>\s*$", re.IGNORECASE
     )
@@ -140,52 +139,39 @@ def sparql_literal(text: str) -> str:
 
 
 def values_clause(var: str, iris: Iterable[str]) -> str:
-    """
-    VALUES ?var { <iri> ... }; a large one as a placeholder IRI that
-    prepare_query replaces by the IRIs.
-    """
-    terms = " ".join(f"<{iri}>" for iri in iris)
-    if terms.count("<") <= MAX_INLINE_VALUES:
-        return f"VALUES ?{var} {{ {terms} }}"
-    return f"VALUES ?{var} {{ {replace_values_by_placeholder(terms)} }}"
-
-
-def replace_values_by_placeholder(terms: str) -> str:
-    key = f"{VALUES_PLACEHOLDER_IRI}{hashlib.sha1(terms.encode()).hexdigest()}"
-    VALUES_PLACEHOLDER_INDEX[key] = terms
-    return f"<{key}>"
-
-
-def expand_values_blocks(sparql: str) -> str:
-    if VALUES_PLACEHOLDER_IRI not in sparql:
-        return sparql
-    return re.sub(
-        rf"<({re.escape(VALUES_PLACEHOLDER_IRI)}[0-9a-f]+)>",
-        lambda match: VALUES_PLACEHOLDER_INDEX[match.group(1)], sparql)
+    """VALUES ?var { <iri> ... } (a large one is protected by prepare_query)."""
+    return f"VALUES ?{var} {{ {' '.join(f'<{iri}>' for iri in iris)} }}"
 
 
 def as_batched_values_blocks(iris: Iterable[IRI]) -> Iterable[str]:
     """
     The IRIs as VALUES contents (<a> <b> ...) in blocks of BATCH_SIZE; IRIs
-    that cannot be written in SPARQL (INVALID_IRI_CHARACTERS) are left out. A
-    block of more than MAX_INLINE_VALUES IRIs is a placeholder that
-    prepare_query replaces by the IRIs (as in values_clause).
+    that cannot be written in SPARQL (INVALID_IRI_CHARACTERS) are left out.
     """
     iris = sorted({iri for iri in iris if not INVALID_IRI_CHARACTERS.search(iri)})
     for start in range(0, len(iris), BATCH_SIZE):
-        block = iris[start:start + BATCH_SIZE]
-        terms = " ".join(f"<{iri}>" for iri in block)
-        yield terms if len(block) <= MAX_INLINE_VALUES else replace_values_by_placeholder(terms)
+        yield " ".join(f"<{iri}>" for iri in iris[start:start + BATCH_SIZE])
 
 
 def prepare_query(manager: KgManager, sparql: str) -> str:
     """
-    The query with fixed prefixes. Large VALUES blocks (placeholders of
-    values_clause and as_batched_values_blocks) are put in only afterwards:
+    The query with fixed prefixes. VALUES blocks of one variable with more
+    than MAX_INLINE_VALUES IRIs are taken out before and put back afterwards:
     the prefix fixing parses the query, and a parse of thousands of VALUES
     entries exceeds Python's recursion limit.
     """
-    return expand_values_blocks(manager.fix_prefixes(sparql))
+    large_blocks: list[str] = []
+
+    def take_out(match: re.Match) -> str:
+        opening, terms, closing = match.groups()
+        if terms.count("<") <= MAX_INLINE_VALUES:
+            return match.group(0)
+        large_blocks.append(terms)
+        return f"{opening}<{VALUES_PLACEHOLDER_IRI}{len(large_blocks) - 1}>{closing}"
+
+    fixed = manager.fix_prefixes(VALUES_BLOCK_RE.sub(take_out, sparql))
+    return re.sub(
+        rf"<{re.escape(VALUES_PLACEHOLDER_IRI)}(\d+)>", lambda match: large_blocks[int(match.group(1))], fixed)
 
 
 def stream_rows(manager: KgManager, sparql: str) -> Iterator[dict]:

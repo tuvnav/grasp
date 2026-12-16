@@ -40,6 +40,7 @@ from grasp.configs import GraspConfig
 from grasp.manager import KgManager
 from grasp.model import Message
 from grasp.tasks.base import GraspTask
+from grasp.tasks.entities import prepare_entity
 from grasp.tasks.om.data_models.alignment_state import AlignmentState
 from grasp.tasks.om.data_models.candidates import (
     CandidateStrategyKind,
@@ -634,18 +635,22 @@ def run_strategy(
         population_sizes[entity_sample.side] = len(entity_sample.entities)
     signals = summarize_candidate_selection(selected, population_sizes, sampled_side)
 
+    # the collection compares against all groups (rivals), but the summary
+    # for the LLM takes only the existing equivalences inside the population
+    in_population_flags = [in_population(pair, population_by_side) for pair in confirmed_equivalences]
+    if confirmed_equivalence_cosines is not None:
+        confirmed_equivalence_cosines = [
+            cosine for cosine, inside in zip(confirmed_equivalence_cosines, in_population_flags, strict=True) if inside
+            ]
+
     return StrategyResult(
         population_minus_existing_equivs=population_minus_existing_equivs_by_side,
         compared_entities=compared_entities,
         collected=collected,
         selected=selected,
         signals=signals,
-        # the collection compares against all groups (rivals)
-        # but summary for llm should only take into account
-        # only existing equivalences inside the specified population
         confirmed_equivalences=[
-            pair for pair in confirmed_equivalences
-            if in_population(pair, population_by_side)
+            pair for pair, inside in zip(confirmed_equivalences, in_population_flags, strict=True) if inside
             ],
         num_existing_equivalences_in_population=sum(
             in_population(pair, population_by_side)
@@ -748,7 +753,8 @@ def run_tried_strategy(state: CandidateTaskState, fn_args: dict) -> Section:
     the runs of the task: its result with examples.
     """
     try:
-        generator = Generator(**fn_args.get("generator", {}))
+        # model_validate: a string instead of an object is a ValidationError, not a TypeError
+        generator = Generator.model_validate(fn_args.get("generator") or {})
     except ValidationError as error:
         raise FunctionCallException(f"Invalid generator: {format_validation_error(error)}") from error
 
@@ -802,7 +808,7 @@ def reselect(state: CandidateTaskState, fn_args: dict) -> str:
             f"Unknown run_id {run_id!r}; existing runs: {list(state.runs)}"
             )
     try:
-        selection = Selection(**fn_args.get("selection", {}))
+        selection = Selection.model_validate(fn_args.get("selection") or {})
     except ValidationError as error:
         raise FunctionCallException(
             f"Invalid selection object: {format_validation_error(error)}"
@@ -902,7 +908,7 @@ def finish(state: CandidateTaskState, fn_args: dict) -> str:
     state.finished = True
     if state.run_ensemble is None:
         return "Selected runs: none."
-    return f"Selected runs: {format_run_ensemble(state.run_ensemble)}."
+    return f"Selected runs:\n{format_display_content(format_run_ensemble(state.run_ensemble))}"
 
 
 class CandidateListKind(StrEnum):
@@ -957,6 +963,14 @@ def find_listed_entities(
     return found, missing
 
 
+def resolve_listed_entity(manager: KgManager, entity: str) -> IRI:
+    """The full IRI of an entity as shown (prefixed or in < >); an invalid one as given (then not found)."""
+    try:
+        return IRI(prepare_entity(manager, entity).identifier)
+    except ValueError:
+        return IRI(entity)
+
+
 @func_reg.register(CandidateFunctionName.SHOW_CANDIDATES)
 def show_candidates(state: CandidateTaskState, fn_args: dict) -> str:
     """
@@ -983,7 +997,8 @@ def show_candidates(state: CandidateTaskState, fn_args: dict) -> str:
     entities = fn_args.get("entities")
     content: list[SectionContent] = []
     if entities:
-        shown, missing = find_listed_entities(result, side, [IRI(entity) for entity in entities])
+        shown, missing = find_listed_entities(
+            result, side, [resolve_listed_entity(state.kg_managers[side], str(entity)) for entity in entities])
         title = f"Run {run_id}, the given {side} entities"
         if missing:
             content.append(
@@ -1979,7 +1994,8 @@ def candidate_functions() -> list[dict]:
             "name": CandidateFunctionName.EVALUATE_RUN_ENSEMBLE,
             "description": (
                 f"Merges the candidate lists of tried runs per entity (at most {CANDIDATE_BUDGET_PER_ENTITY} "
-                f"candidates, more only if more than that are tied on the first rank) and shows the merge "
+                f"candidates; an entity with more than that tied on the first rank gets no list: too "
+                f"ambiguous) and shows the merge "
                 f"on the entities every run of their population compared: how many get a list, how long "
                 f"the lists are, the pairs per combination of families that selected them (each with its "
                 f"strength), and examples."

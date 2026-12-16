@@ -750,7 +750,7 @@ def key_entity_pairs_to_candidates(
         entity_pairs: EntityPairIndex[KeyEntityPair],
         population_group_names: dict[Side, set[str]],
         partition_names_by_entity: dict[Side, dict[IRI, str]],
-        existing_exquivalences: "ExistingEquivalences | None" = None,
+        existing_equivalences: "ExistingEquivalences | None" = None,
         rival_keys: Collection[EntityPairKey] = frozenset()
         ) -> dict[EntityKey, EntityCandidates]:
     """
@@ -767,7 +767,7 @@ def key_entity_pairs_to_candidates(
         build_candidate=lambda entity_pair, side: build_key_candidate(
             entity_pair, side, counterparts
             ),
-        existing_equivalences=existing_exquivalences,
+        existing_equivalences=existing_equivalences,
         rival_keys=rival_keys
     )
 

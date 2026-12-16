@@ -14,7 +14,8 @@ LEMMATIZER = WordNetLemmatizer()
 SEPARATOR_RE = re.compile(r"[\s_\-/,;:()\[\]{}.]+")
 CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 PARENS_PATTERN = re.compile(r"\s*\([^)]*\)")
-YEAR_PATTERN = re.compile(r"\b(1\d{3}|20\d{2})\b")
+# any four-digit year from 1000 on: fiction (e.g. Star Trek, 2364) has later years
+YEAR_PATTERN = re.compile(r"\b([1-9]\d{3})\b")
 
 
 # levels of the normalization ladder, fine to coarse; written out so that type

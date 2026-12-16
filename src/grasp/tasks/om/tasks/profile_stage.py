@@ -95,7 +95,8 @@ from grasp.tasks.om.kg_operations.profile_statistics import (
     get_predicate_usage,
     element_usage_in_roles,
     ensure_space,
-    member_coverage,
+    entity_coverage,
+    membership_matches_by_group,
     membership_overlap,
     predicate_coverage,
     rest,
@@ -493,7 +494,8 @@ class EntitySpaceEditor(Editor):
             else list(kg_profile.entity_space)
             )
         partition_grouping = (
-            partitions_to_grouping(kg_profile.partitions)
+            # subjects in no partition are no entities: a namespace of only those is no entity space
+            partitions_to_grouping(kg_profile.partitions, mark_uncategorized_as_rest=False)
             if kg_profile.partitions else DEFAULT_SPACE_PARTITION_GROUPING
             )
         return cls(
@@ -720,17 +722,17 @@ class GroupingEditor[T: (Partition, GroupDefinition)](Editor):
     def test_definition(self, fn_args: dict) -> str:
         membership_pattern = validate_membership_pattern(fn_args)
         try:
-            size, overlap = membership_overlap(
+            matches, matches_by_group = membership_matches_by_group(
                 self.kg_manager, self.grouping(), self.entity_space, membership_pattern
                 )
-            inside, inside_types = member_coverage(
-                self.kg_manager, self.entity_space, membership_pattern
-                )
+            inside, inside_types = entity_coverage(self.kg_manager, matches)
         except Exception as e:
             raise FunctionCallException(
                 query_failure_message(e, [membership_pattern])
                 ) from e
         self.tested_patterns.add(membership_pattern)
+        size = len(matches)
+        overlap = {group_name: len(members) for group_name, members in matches_by_group.items()}
         title = f"Test of the membership pattern {{ {membership_pattern} }}"
         if not size:
             return format_display_content(
@@ -749,10 +751,17 @@ class GroupingEditor[T: (Partition, GroupDefinition)](Editor):
             + ", ".join(f"{p} {format_share(n, self.group_sizes.get(p, 0))}"
                         for p, n in sorted(overlap.items(), key=lambda x: -x[1]))
             ]
-        if compare is not None:
-            rest_size = self.group_sizes.get(compare, 0) - overlap.get(compare, 0)
-            for kind, counts, ins in (("predicates", self.sizes_by_predicates, inside), ("types", self.sizes_by_types, inside_types)):
-                outside = {k: max(0, n - ins.get(k, 0)) for k, n in counts.get(compare, {}).items()}
+        rest_size = self.group_sizes.get(compare, 0) - overlap.get(compare, 0) if compare is not None else 0
+        if compare is not None and rest_size > 0:
+            # the rest of compare: its entities minus the matches in it (not all matches)
+            try:
+                in_compare, in_compare_types = entity_coverage(self.kg_manager, matches_by_group.get(compare, set()))
+            except Exception as e:
+                raise FunctionCallException(query_failure_message(e, [membership_pattern])) from e
+            for kind, counts, ins, ins_in_compare in (
+                    ("predicates", self.sizes_by_predicates, inside, in_compare),
+                    ("types", self.sizes_by_types, inside_types, in_compare_types)):
+                outside = {k: max(0, n - ins_in_compare.get(k, 0)) for k, n in counts.get(compare, {}).items()}
                 usage_items = [item for item in format_predicate_usage(
                     ins, size, outside, rest_size, f"rest of {compare}") if item.children]
                 if usage_items:
@@ -1020,6 +1029,8 @@ class GroupEditor(GroupingEditor[GroupDefinition]):
             **base,
             definitions=ensure_groups(kg_manager, kg_profile, base["entity_space"]),
             exclusions={group.name: group.exclusion_reason for group in kg_profile.groups if group.excluded},
+            local_name_types={group.name: group.local_name_type for group in kg_profile.groups
+                              if group.local_name_type is not None},
         )
 
     def grouping(self) -> Grouping:
@@ -1365,7 +1376,11 @@ class RoleEditor(Editor):
 
     def functions(self) -> list[tuple[dict, Callable[[dict], str]]]:
         pattern_schema = inline_schema(PredicatePattern)
-        member = {"type": "string", "enum": self.scope}
+        # a choice only with more than one partition or group (not in the stage of one group)
+        example_choice = {"show_examples_from": {
+            "type": "string", "enum": self.scope,
+            "description": f"The {self.unit} to show example matches from; default: the {self.unit} with the most entities as ?s."
+            }} if len(self.scope) > 1 else {}
         return [
             ({
                 "name": ProfileFunctionName.TRY_PATTERN,
@@ -1376,8 +1391,7 @@ class RoleEditor(Editor):
                 ),
                 "parameters": {
                     "type": "object",
-                    "properties": {"predicate_pattern": pattern_schema,
-                                   "show_examples_from": member | {"description": f"The {self.unit} to show example matches from; default: the {self.unit} with the most entities as ?s."}},
+                    "properties": {"predicate_pattern": pattern_schema, **example_choice},
                     "required": ["predicate_pattern"],
                     "additionalProperties": False,
                 },
@@ -1654,10 +1668,12 @@ class RoleEditor(Editor):
             relation = StructureRelation.model_validate(
                 fn_args.get("relation") or {}
                 )
+            relation.source = "llm"
+            # PredicateRoles checks the name (not a role field, kind or ^name)
+            roles_of_relation = PredicateRoles(structure=[relation])
         except ValidationError as e:
             raise FunctionCallException(f"Invalid relation: {format_validation_error(e)}") from e
-        relation.source = "llm"
-        self.update_role_element_usage(PredicateRoles(structure=[relation]))
+        self.update_role_element_usage(roles_of_relation)
         relation_item = self.format_structure_relation(relation)
         structure = [r for r in self.roles.structure if r.name != relation.name]
         replaced = len(structure) < len(self.roles.structure)

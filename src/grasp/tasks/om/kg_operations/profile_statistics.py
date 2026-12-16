@@ -311,6 +311,25 @@ def rest(total: dict[str, int], total_size: int, inside: dict[str, int], size: i
         }, max(0, total_size - size)
 
 
+def membership_matches_by_group(
+    manager: KgManager,
+    grouping: Grouping | None,
+    space: Iterable[str],
+    membership: str
+        ) -> tuple[set[IRI], dict[str, set[IRI]]]:
+    """
+    (entities matching a membership pattern, those per current group or
+    partition, UNCATEGORIZED for matches in none).
+    """
+    matches = retrieve_members(manager, membership, space)
+    groups_by_entity = retrieve_grouping_by_entity(manager, grouping, space)
+    matches_by_group: dict[str, set[IRI]] = defaultdict(set)
+    for entity in matches:
+        for group_name in groups_by_entity.get(entity) or {UNCATEGORIZED}:
+            matches_by_group[group_name].add(entity)
+    return set(matches), dict(matches_by_group)
+
+
 def membership_overlap(
     manager: KgManager,
     grouping: Grouping | None,
@@ -318,27 +337,22 @@ def membership_overlap(
     membership: str
         ) -> tuple[int, dict[str, int]]:
     """
-    (entities matching a membership pattern, those per current group or
-    partition, UNCATEGORIZED for matches in none).
+    (number of entities matching a membership pattern, the number per
+    current group or partition, UNCATEGORIZED for matches in none).
     """
-    matches = retrieve_members(manager, membership, space)
-    groups_by_entity = retrieve_grouping_by_entity(manager, grouping, space)
-    overlap = Counter(
-        group_name for entity in matches
-        for group_name in groups_by_entity.get(entity) or {UNCATEGORIZED}
-        )
-    return len(matches), dict(overlap)
+    matches, matches_by_group = membership_matches_by_group(manager, grouping, space, membership)
+    return len(matches), {group_name: len(members) for group_name, members in matches_by_group.items()}
 
 
-def member_coverage(
-    manager: KgManager, space: Iterable[str], membership: str
+def entity_coverage(
+    manager: KgManager, entities: Iterable[IRI]
         ) -> tuple[dict[str, int], dict[str, int]]:
     """
-    (predicate -> num entities, rdf:type value -> num entities) among the matches of a membership pattern.
+    (predicate -> num entities, rdf:type value -> num entities) among the entities.
     """
-    members = retrieve_members(manager, membership, space)
-    return (dict(count_entities_by_key(manager, members, "?s ?p ?o", "p")),
-            dict(count_entities_by_key(manager, members, f"?s <{RDF_TYPE}> ?t . FILTER(isIRI(?t))", "t")))
+    entities = set(entities)
+    return (dict(count_entities_by_key(manager, entities, "?s ?p ?o", "p")),
+            dict(count_entities_by_key(manager, entities, f"?s <{RDF_TYPE}> ?t . FILTER(isIRI(?t))", "t")))
 
 
 def canon_roles() -> PredicateRoles:

@@ -496,25 +496,25 @@ def role_elements_of(roles: PredicateRoles) -> RoleElements:
     for field in ROLE_FIELDS:
         if (pattern := getattr(roles, field)) is not None:
             add_predicate_pattern(role_elements, field, False, pattern)
-        for structure_relation in roles.structure:
-            add_predicate_pattern(
-                role_elements,
-                structure_relation.name,
-                True,
-                structure_relation.predicate_pattern
-                )
-            role_elements.add(
-                RoleElement(
-                    role_name=structure_relation.name,
-                    is_structure_relation=True,
-                    kind=RoleElementKind.RELATION_PROPERTIES,
-                    definition=RelationProperties(
-                        **structure_relation.model_dump(
-                            exclude={"name", "predicate_pattern"}
-                            )
+    for structure_relation in roles.structure:
+        add_predicate_pattern(
+            role_elements,
+            structure_relation.name,
+            True,
+            structure_relation.predicate_pattern
+            )
+        role_elements.add(
+            RoleElement(
+                role_name=structure_relation.name,
+                is_structure_relation=True,
+                kind=RoleElementKind.RELATION_PROPERTIES,
+                definition=RelationProperties(
+                    **structure_relation.model_dump(
+                        exclude={"name", "predicate_pattern"}
                         )
                     )
                 )
+            )
     return frozenset(role_elements)
 
 
@@ -688,7 +688,8 @@ def entities_by_effective_roles(
     return {
         group_names: (
             effective_roles_of_entity(
-                kg_profile.roles, map(kg_profile.get_group, group_names)
+                # in the order of definition: of two groups that change a relation, the later wins
+                kg_profile.roles, [group for group in kg_profile.groups if group.name in group_names]
                 ),
             members
             ) for group_names, members in entities_by_group_combination.items()

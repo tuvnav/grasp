@@ -109,9 +109,10 @@ class StringTransform(BaseModel):
                     "regex writes them as \\1 (or \\g<1>)"
                 )
             try:
-                re.compile(self.pattern)
+                # the replacement is parsed against the pattern's groups before any match
+                re.compile(self.pattern).sub(self.replacement, "")
             except re.error as e:
-                raise ValueError(f"invalid regex: {e}") from e
+                raise ValueError(f"invalid regex or replacement: {e}") from e
         elif self.pattern is not None:
             raise ValueError(f"{self.operation} takes no pattern")
         return self

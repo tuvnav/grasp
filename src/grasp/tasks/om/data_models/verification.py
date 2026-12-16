@@ -289,8 +289,9 @@ class SearchVerifyResult(BaseModel):
 # searched by the judge without candidate lists; the share with a partner found
 # per stratum, weighted with the stratum sizes, estimates the missed
 # equivalences.
-# strata of the unmatched source entities, assigned in this order
-RECALL_STRATA = ("neighbours", "excluded", "rest")
+# strata of the unmatched source entities outside excluded groups, assigned in
+# this order (the loss by excluded groups is measured apart, in the evaluation)
+RECALL_STRATA = ("neighbours", "rest")
 
 
 class RecallParams(BaseModel):
@@ -299,7 +300,7 @@ class RecallParams(BaseModel):
     sample_size: int = 200
     # sample shares of the strata in the first round (later: Neyman allocation
     # with the shares found in the round before)
-    first_round_shares: dict[str, float] = {"neighbours": 0.4, "excluded": 0.2, "rest": 0.4}
+    first_round_shares: dict[str, float] = {"neighbours": 0.5, "rest": 0.5}
     min_per_stratum: int = 10
     confidence: float = 0.95
     # stop: lower confidence bound of the recall reached ...

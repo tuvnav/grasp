@@ -21,7 +21,7 @@ instructions about indices, endpoints, prefixes or rules).
 import math
 import random
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from scipy.stats import hypergeom
 
@@ -75,6 +75,9 @@ type JudgeForStratum = Callable[[str], JudgeFunction]
 type BuildVerifyInput = Callable[[EntityPairKey], VerifyInput]
 # the stop rule of a stratum of the given size
 type StopRuleForSize = Callable[[int], StopRule]
+# applies a function to every stratum, the results in the order of the strata
+# (map, or a parallel one: the strata are independent)
+type MapStrata = Callable[[Callable[[Stratum], StratumCertification], list[Stratum]], Iterable[StratumCertification]]
 
 
 class JudgeUnavailableError(RuntimeError):
@@ -410,14 +413,16 @@ def certify_strata(
         build_verify_input: BuildVerifyInput,
         stop_rule_for_size: StopRuleForSize,
         num_max_errors_in_a_row: int = 3,
+        map_strata: MapStrata = map,
         ) -> list[StratumCertification]:
     """
-    The strata certified one after the other, largest first (independent:
-    each has its own order); the order only makes logs easier to read.
+    The strata certified, largest first (independent: each has its own
+    order, so map_strata may certify them in parallel); the results in this
+    order.
     """
     strata = sorted(strata, key=lambda stratum: -len(stratum.pairs))
-    return [
-        certify_stratum(
+    return list(map_strata(
+        lambda stratum: certify_stratum(
             stratum,
             judge_for_stratum(stratum.name),
             build_verify_input,
@@ -425,9 +430,9 @@ def certify_strata(
             certification_params.unsure_as_reject,
             num_max_errors_in_a_row,
             certification_params.seed
-            )
-        for stratum in strata
-        ]
+            ),
+        strata
+        ))
 
 
 # ---------------------------------------------------------------- judge input
@@ -496,9 +501,11 @@ def certify(
         judge_for_stratum: JudgeForStratum,
         certification_params: CertificationParams,
         entity_memberships: EntityMemberships | None,
+        map_strata: MapStrata = map,
         ) -> CertificationResult:
     """
-    Certifies every stratum of pairs of the alignment state's two KGs.
+    Certifies every stratum of pairs of the alignment state's two KGs
+    (map_strata: see certify_strata).
     judge_for_stratum: the judge function per stratum, built by the caller
     with judge_variant (which here only selects the competitors and names the
     result). candidates_of: all candidates found so far per entity, best
@@ -515,7 +522,8 @@ def certify(
         certification_params,
         judge_for_stratum,
         build_verify_input,
-        derive_stop_rule(certification_params)
+        derive_stop_rule(certification_params),
+        map_strata=map_strata
         )
     return CertificationResult(
         source_kg=alignment_state.source_kg_name,
@@ -534,25 +542,29 @@ def retrieve_recall_strata(
         matched_entities: set[IRI]
         ) -> dict[str, frozenset[IRI]]:
     """
-    The unmatched entities of the KG (all partitions, excluded groups
-    included) in the recall strata, disjoint, in the order of RECALL_STRATA:
-    neighbours of matched entities, members of excluded groups, the rest.
+    The unmatched entities of the KG (all partitions, without the members of
+    excluded groups) in the recall strata, disjoint, in the order of
+    RECALL_STRATA: neighbours of matched entities, the rest. The recall is
+    thus the recall within the scope of the profile; what the exclusions lose
+    is not estimated here.
     """
     all_partitions = profile_partitions_to_grouping(kg_profile)
-    unmatched = set(retrieve_grouping_by_entity(manager, all_partitions, kg_profile.entity_space)) - matched_entities
-    neighbours = retrieve_linked_entities(
-        manager, all_partitions, kg_profile.entity_space, matched_entities
-        ) & unmatched
     excluded_groups = [group for group in kg_profile.groups if group.excluded]
     excluded = (
         set(retrieve_grouping_by_entity(manager, groups_to_grouping(excluded_groups), kg_profile.entity_space))
         if excluded_groups else set()
+        )
+    unmatched = (
+        set(retrieve_grouping_by_entity(manager, all_partitions, kg_profile.entity_space))
+        - matched_entities - excluded
+        )
+    neighbours = retrieve_linked_entities(
+        manager, all_partitions, kg_profile.entity_space, matched_entities
         ) & unmatched
-    excluded -= neighbours
-    rest = unmatched - neighbours - excluded
+    rest = unmatched - neighbours
     return {
         stratum: frozenset(entities)
-        for stratum, entities in zip(RECALL_STRATA, (neighbours, excluded, rest), strict=True)
+        for stratum, entities in zip(RECALL_STRATA, (neighbours, rest), strict=True)
         }
 
 
@@ -570,8 +582,10 @@ def allocate_recall_sample(
     if previous is None:
         weights = {stratum: params.first_round_shares.get(stratum, 0.0) for stratum in stratum_sizes}
     else:
+        # a stratum without judgments before gets the neutral share 0.5
         found_share = {
-            estimate.stratum: max(estimate.found, 1) / (estimate.judged + 1) for estimate in previous.strata
+            estimate.stratum: max(estimate.found, 1) / (estimate.judged + 1)
+            for estimate in previous.strata if estimate.judged
             }
         weights = {
             stratum: size * math.sqrt(found_share.get(stratum, 0.5) * (1 - found_share.get(stratum, 0.5)))
@@ -670,7 +684,9 @@ def stop_reason(estimates: list[RecallEstimate], params: RecallParams) -> str | 
         return f"recall >= {last.recall_lower:.3f} (at {params.confidence:.0%}), target {params.target_recall}"
     if len(estimates) >= 2:
         before = estimates[-2].estimated_missed
-        if before > 0 and (before - last.estimated_missed) / before < params.min_relative_improvement:
+        # no fall at all (also from 0) stops; the division needs before > 0, given if it fell
+        if (last.estimated_missed >= before
+                or (before - last.estimated_missed) / before < params.min_relative_improvement):
             return (f"estimated missed equivalences fell from {before:.0f} to {last.estimated_missed:.0f}, "
                     f"less than {params.min_relative_improvement:.0%}")
     if last.round >= params.max_rounds:

@@ -115,6 +115,10 @@ class ModelConfig(BaseModel):
     tool_choice: Literal["auto", "required"] = "auto"
     max_completion_tokens: int = 8192  # 8k, leaves enough space for reasoning models
     num_retries: int = 2
+    # waits in seconds before a model call is made again (Model.call_through_outages),
+    # beyond the sdk's retries: one per retry; empty: the error is raised at once
+    rate_limit_wait_seconds: list[float] = []
+    outage_wait_seconds: list[float] = []
 
 
 class JudgeConfig(ModelConfig):

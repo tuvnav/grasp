@@ -89,7 +89,6 @@ class EquivalenceEventKind(StrEnum):
     # set the status; the last one counts
     ACCEPTED = "accepted"
     REJECTED = "rejected"
-    UNSURE = "unsure"
 
     @property
     def sets_status(self) -> bool:

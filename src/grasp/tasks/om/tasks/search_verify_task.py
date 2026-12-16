@@ -16,9 +16,10 @@ decisions of other judges.
 set_equivalence checks that both entities exist (know_before_use), lie in the
 entity space and in no excluded group, and that their partitions compete;
 otherwise it is an error and nothing is set. Entities that are matched
-already may get another equivalence: the judge decides with the evidence. Only
-equivalences set in this run can be deleted; one set against an earlier
-equivalence becomes a conflict in the ledger, checked later.
+already may get another equivalence; the judge is not told (judges are blind
+to each other's decisions). Only equivalences set in this run can be deleted;
+one set against an earlier equivalence is kept and listed as a conflict in the
+report; resolving conflicts is not part of the pipeline.
 """
 import random
 from dataclasses import dataclass, field, replace

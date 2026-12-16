@@ -120,6 +120,23 @@ def filter_tie_groups(
     return [tie_group for tie_group in filtered if tie_group]
 
 
+def above_min_cosine(entity_candidates: EntityCandidates, min_cosine: float) -> EntityCandidates:
+    """The vector candidates and rivals with a cosine of at least min_cosine (other candidates stay)."""
+    if not any(isinstance(candidate, VectorCandidate) for candidate in entity_candidates.candidates):
+        return entity_candidates
+    return dataclasses.replace(
+        entity_candidates,
+        candidates=[
+            candidate for candidate in entity_candidates.candidates
+            if not isinstance(candidate, VectorCandidate) or candidate.rank_key <= -min_cosine
+            ],
+        num_counterparts_outside_population_by_rank=Counter({
+            rank: count for rank, count in entity_candidates.num_counterparts_outside_population_by_rank.items()
+            if rank <= -min_cosine
+            }),
+        )
+
+
 def select_candidates(
         candidates_by_entity: dict[EntityKey, EntityCandidates],
         selection: Selection,
@@ -127,16 +144,13 @@ def select_candidates(
     """
     The selection of every entity of both sides (see the module docstring).
     """
-    # 0. vector strategies: the candidates below min_cosine are left out; the
-    # collection itself stays whole (a later selection may lower the threshold)
-    collected_by_entity = candidates_by_entity
+    # 0. vector strategies: the candidates and the rivals outside the
+    # population below min_cosine are left out (a vector rank is the negated
+    # cosine); the collection of the strategy result stays whole (a later
+    # selection may lower the threshold)
     if selection.min_cosine is not None:
         candidates_by_entity = {
-            entity_key: dataclasses.replace(entity_candidates, candidates=[
-                candidate for candidate in entity_candidates.candidates
-                if not isinstance(candidate, VectorCandidate)
-                or candidate.entity_pair.best_cosine() >= selection.min_cosine
-                ])
+            entity_key: above_min_cosine(entity_candidates, selection.min_cosine)
             for entity_key, entity_candidates in candidates_by_entity.items()
             }
 
@@ -170,7 +184,7 @@ def select_candidates(
         elif selection.mutual_only:
             tie_groups = filter_tie_groups(tie_groups, mutual_candidates)
         selected_by_entity[entity_key] = SelectedCandidates(
-            collected=collected_by_entity[entity_key],
+            collected=entity_candidates,
             tie_rank_groups=tie_groups,
             dropped_tie_group_rank=dropped_rank_by_entity[entity_key],
             mutual_candidates=mutual_candidates,
@@ -673,6 +687,11 @@ def evaluate_merged_candidates(
     )
 
 
+def without_stratum_separators(name: str) -> str:
+    """The name with '+' and '/' (separators in Stratum.name) replaced."""
+    return name.replace("+", "&").replace("/", "|")
+
+
 def run_names(
         run_ensemble: RunEnsemble,
         runs: dict[str, tuple[Generator, StrategyResult]]
@@ -683,8 +702,8 @@ def run_names(
     names stay readable when a stratum name joins them with '+', e.g.
     '(names on characters~person)'; runs of the same name get their run id
     appended: '(names on rest, run-3)'. '+' and '/' separate the
-    run names and the label in a stratum name (Stratum.name): group names
-    have them replaced.
+    run names and the label in a stratum name (Stratum.name): group and
+    family names (a value path like subclass_of/names) have them replaced.
     """
     family_by_run = families_of_values(run_ensemble, runs)
     name_by_run_id: dict[str, str] = {}
@@ -692,13 +711,13 @@ def run_names(
         population = runs[run_id][0].population
         source_groups, target_groups = (
             ", ".join(sorted(
-                group_name_from_group_ref(group_ref).replace("+", "&").replace("/", "|") for group_ref in group_refs))
+                without_stratum_separators(group_name_from_group_ref(group_ref)) for group_ref in group_refs))
             for group_refs in (
                 population.source_group_refs, population.target_group_refs
                 )
             )
         groups = source_groups if source_groups == target_groups else f"{source_groups}~{target_groups}"
-        name_by_run_id[run_id] = f"{family_by_run[run_id]} on {groups}"
+        name_by_run_id[run_id] = f"{without_stratum_separators(family_by_run[run_id])} on {groups}"
 
     repeated_names = {
         name for name in name_by_run_id.values()

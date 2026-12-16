@@ -104,6 +104,12 @@ def system_instructions(
     return "\n\n".join(blocks)
 
 
+# how often a run of a task that ends only with a function call (see
+# GraspTask.final_step_functions) is reminded after an answer without one;
+# some models (e.g. DeepSeek behind OpenWebUI) ignore tool_choice "required"
+MAX_FINISH_REMINDERS = 2
+
+
 @dataclass
 class StepBudget:
     """Step budget of a generate run.
@@ -322,6 +328,7 @@ def generate(
     # loops before giving up
     loops = 0
     retries = 0
+    finish_reminders = 0
     while budget.left > 0:
         step_fns, step_config = fns, None
         final_fns = task.final_step_functions() if budget.final else None
@@ -408,8 +415,24 @@ def generate(
                 "elapsed": response.elapsed,
             }
 
-        # no tool calls mean we should stop
+        # no tool calls mean we should stop, unless the task ends only with
+        # a function call: then the model is reminded to call one
         should_stop = not response.tool_calls
+        final_step_fns = task.final_step_functions()
+        if should_stop and final_step_fns and finish_reminders < MAX_FINISH_REMINDERS:
+            finish_reminders += 1
+            names = ", ".join(fn["name"] for fn in final_step_fns)
+            reminder_msg = (
+                "You answered without a function call, but the task ends only "
+                f"with a call of {names}. Call a function now."
+            )
+            messages.append(Message.user(reminder_msg, name="finish_reminder"))
+            yield {"type": "finish_reminder", "content": reminder_msg}
+            logger.warning(f"Answer without function call ({finish_reminders}/{MAX_FINISH_REMINDERS})")
+            if budget.left == 0:
+                # one more (final) step for the call
+                budget.max_steps += 1
+            continue
 
         # execute tool calls
         for tool_call in response.tool_calls:

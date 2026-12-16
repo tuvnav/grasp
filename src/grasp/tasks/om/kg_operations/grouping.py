@@ -5,6 +5,7 @@ overlapping groups, and their entities with the names of their groups
 builds on. One query per membership: the groups are combined (priority of
 partitions, excluded groups, entity space) in Python, not in SPARQL.
 """
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import Iterable, Sequence
@@ -33,6 +34,9 @@ from grasp.tasks.om.sparql_access import (
 )
 from grasp.tasks.om.foundation.types import IRI, SIDES, EntityPairKey, Side
 from grasp.utils import FunctionCallException
+
+BIND_RE = re.compile(r"\bBIND\s*\(", re.IGNORECASE)
+BINDS_SUBJECT_RE = re.compile(r"\bAS\s+\?s\b", re.IGNORECASE)
 
 # kinds of the default partitions (stage b1), in order: the first match wins
 KINDS = tuple(KIND_ALTERNATIVES)
@@ -279,6 +283,11 @@ def members_by_group(groups_by_entity: dict[IRI, set[str]]) -> dict[str, set[IRI
     return dict(members)
 
 
+def needs_bound_subject(sparql_pattern: str) -> bool:
+    """The pattern computes with BIND, but not ?s itself (BIND(... AS ?s))."""
+    return bool(BIND_RE.search(sparql_pattern)) and not BINDS_SUBJECT_RE.search(sparql_pattern)
+
+
 def retrieve_counts_by_group(
         manager: KgManager,
         groups_by_entity: dict[IRI, set[str]],
@@ -288,11 +297,21 @@ def retrieve_counts_by_group(
     Per group: its entities with at least one value of the pattern (over ?s
     and ?o). One query over the whole knowledge graph, whose subjects outside
     the groups are left out here: a pattern costs one query, whether it
-    matches many entities or none.
+    matches many entities or none. A pattern that computes ?o from ?s
+    (BIND(... STR(?s) ...)) needs ?s bound before it: it is queried with the
+    entities as VALUES, one query per block.
     """
+    if needs_bound_subject(sparql_pattern):
+        queries = [
+            f"SELECT DISTINCT ?s WHERE {{ VALUES ?s {{ {block} }} {sparql_pattern} FILTER(BOUND(?o)) }}"
+            for block in as_batched_values_blocks(groups_by_entity)
+            ]
+    else:
+        queries = [f"SELECT DISTINCT ?s WHERE {{ {sparql_pattern} FILTER(BOUND(?o)) }}"]
     subjects = {
         IRI(row["s"].value)
-        for row in select_rows(manager, f"SELECT DISTINCT ?s WHERE {{ {sparql_pattern} FILTER(BOUND(?o)) }}")
+        for query in queries
+        for row in select_rows(manager, query)
         if "s" in row
         }
     return dict(Counter(

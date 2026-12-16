@@ -1,6 +1,7 @@
 import json
+import logging
 import time
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -40,6 +41,34 @@ def strip_none(s: str | None) -> str | None:
     return s
 
 
+class UnexpectedApiResponse(ValueError):
+    """The endpoint answered with a 2xx status but not with a model response
+    (e.g. the html page of a proxy: a dropped VPN, a server that is down)."""
+
+
+type OutageKind = Literal["rate_limit", "outage"]
+
+
+def outage_kind(error: Exception) -> OutageKind | None:
+    """
+    Whether the error of a model call is one that passes with time: a rate
+    limit (429; OpenWebUI's 422 budget_exceeded, which is also its limit per
+    minute) or an outage (403 or 5xx of a proxy, an html page instead of a
+    response, no connection); None for any other error.
+    """
+    if isinstance(error, UnexpectedApiResponse):
+        return "outage"
+    status_code = getattr(error, "status_code", None)
+    if status_code == 429 or (status_code == 422 and "budget_exceeded" in str(error)):
+        return "rate_limit"
+    if status_code == 403 or (status_code is not None and status_code >= 500):
+        return "outage"
+    # the connection errors of the openai and the anthropic sdk (timeouts included)
+    if type(error).__name__ in ("APIConnectionError", "APITimeoutError"):
+        return "outage"
+    return None
+
+
 def check_api_response(response: Any, expected: type, endpoint: str | None) -> None:
     # both the openai and the anthropic sdk hand back the raw response body as
     # a plain string if the endpoint answers with a 2xx status but something
@@ -56,7 +85,7 @@ def check_api_response(response: Any, expected: type, endpoint: str | None) -> N
     # qualify with the sdk package, since both sdks have generic type names
     # like Response and Message that also exist in grasp itself
     name = f"{expected.__module__.split('.')[0]}.{expected.__name__}"
-    raise ValueError(
+    raise UnexpectedApiResponse(
         f"Expected {name} from {endpoint or 'the default model endpoint'}, "
         f"but got {type(response).__name__}: {body}"
     )
@@ -157,9 +186,33 @@ class Model:
 
     def __call__(self, *args, **kwargs) -> Response:
         start = time.monotonic()
-        response = self.call(*args, **kwargs)
+        response = self.call_through_outages(*args, **kwargs)
         response.elapsed = time.monotonic() - start
         return response
+
+    def call_through_outages(self, *args, **kwargs) -> Response:
+        """
+        call, made again after the waits of the config while it fails with a
+        rate limit (rate_limit_wait_seconds) or an outage
+        (outage_wait_seconds); then the error is raised. Beyond the retries
+        of the sdk, which wait only seconds.
+        """
+        waits = {
+            "rate_limit": iter(self.config.rate_limit_wait_seconds),
+            "outage": iter(self.config.outage_wait_seconds),
+            }
+        while True:
+            try:
+                return self.call(*args, **kwargs)
+            except Exception as error:
+                kind = outage_kind(error)
+                wait_seconds = next(waits[kind], None) if kind is not None else None
+                if wait_seconds is None:
+                    raise
+                logging.getLogger("GRASP").warning(
+                    f"model call failed ({kind}), again in {wait_seconds:.0f}s: {str(error)[:200]}"
+                    )
+                time.sleep(wait_seconds)
 
     def call(
         self,
