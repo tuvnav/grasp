@@ -2,6 +2,7 @@
 Data model of verification and certification: verdicts, judge variants, sampling plans and their results.
 """
 from enum import StrEnum
+from collections.abc import Iterable
 from typing import Callable, Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -156,8 +157,10 @@ class CertificationResult(BaseModel):
 # --- judging of candidate lists ------------------------------------------------
 # A judge gets a unit: one or two focus entities, each with its candidate list,
 # and searches the KGs with all functions; it sets equivalences (also with
-# entities outside the lists) and finishes. Every unit is judged (no
-# acceptance sampling); its stratum is only kept for the evaluation.
+# entities outside the lists) and finishes. A unit judged before is not judged
+# again (JudgedCandidates); of the others, every unit is judged, or with a stop
+# rule (CandidateStopParams) those of a stratum until the rule stops it (no
+# acceptance sampling: every judgment stands on its own).
 
 
 class ListedCandidate(BaseModel):
@@ -212,6 +215,35 @@ class JudgingUnit(BaseModel):
         return self.is_focus(Side.SOURCE, source_entity) or self.is_focus(Side.TARGET, target_entity)
 
 
+class JudgedCandidates(BaseModel):
+    """
+    Per side and entity: the candidates a judge has judged with it, i.e.
+    shown in its candidate list to a judge that finished without error, or
+    judged as a pair and rejected (AlignmentLedger.get_judged_candidates).
+    They stay in the candidate lists, but a unit none of whose focus
+    entities has a candidate not judged with it is not judged again, and
+    the candidate stage shows how many lists that concerns (the same rule,
+    there applied to the round's cut lists, see
+    evaluate_merged_candidates). In the
+    pilots, the same lists judged again mostly gave the same judgment, and
+    the partners set the second time were mostly wrong.
+    """
+    model_config = ConfigDict(extra="forbid")
+    candidates_by_entity: dict[Side, dict[IRI, set[IRI]]] = {}
+
+    def has_only_judged_candidates(self, side: Side, entity: IRI, candidates: Iterable[IRI]) -> bool:
+        """The entity was judged before, with every one of these candidates."""
+        judged = self.candidates_by_entity.get(Side(side), {}).get(entity)
+        return judged is not None and all(candidate in judged for candidate in candidates)
+
+    def is_judged_before(self, unit: JudgingUnit) -> bool:
+        """No focus entity of the unit has a candidate that was not judged with it before."""
+        return all(
+            self.has_only_judged_candidates(focus.side, focus.entity, focus.candidate_entities)
+            for focus in unit.focus
+            )
+
+
 class CandidateJudgeVariant(BaseModel):
     """How a unit is shown to the judge; the ablation settings."""
     model_config = ConfigDict(extra="forbid")
@@ -238,13 +270,16 @@ class CandidateJudgeVariant(BaseModel):
 class CandidateStopParams(BaseModel):
     """
     Stop rule of a stratum of candidate units (judged in seeded random order):
-    after min_units judged units, stop as soon as the apparent yield (units
-    with a partner set for a focus entity / judged units) falls below
-    max(2 p_fp, 1 / max_judge_calls_per_pair). 2 p_fp: the stratum's pairs
-    are more likely wrong than right (p_fp: the share of units without a true
-    partner for which the judge sets one anyway); 1 / max_judge_calls_per_pair:
-    a pair costs more judge calls than that. Derived and simulated in
-    claude_scripts/simulate_stop_rule.py.
+    after min_units judged units (finished without error), stop as soon as
+    the apparent yield (units with a partner set for a focus entity / judged
+    units) falls below max(2 p_fp, 1 / max_judge_calls_per_pair). 2 p_fp: the
+    stratum's pairs are more likely wrong than right (p_fp: the share of units
+    without a true partner for which the judge sets one anyway);
+    1 / max_judge_calls_per_pair: a pair costs more judge calls than that.
+    Derived and simulated in claude_scripts/simulate_stop_rule.py. In
+    parallel, the rule sees the judgments in the drawn order; units started
+    before the stop are judged and kept, but not counted
+    (handle_candidate_judging.StratumJudging).
     """
     model_config = ConfigDict(extra="forbid")
     min_units: int = 10
@@ -257,7 +292,7 @@ class UnitJudgment(BaseModel):
     """The result of judging one unit."""
     model_config = ConfigDict(extra="forbid")
     unit: JudgingUnit
-    stratum: str                           # for the evaluation only; not shown to the judge
+    stratum: str                           # evaluation, recall counts, provenance; not shown to the judge
     equivalences: list[EntityPairKey]    # all set, also outside the lists
     unsure_focus: list[EntityKey] = []     # focus entities marked unsure at finish
     finished: bool                         # the judge called finish
@@ -289,12 +324,13 @@ class SearchVerifyResult(BaseModel):
 
 
 # --- recall estimation ------------------------------------------------------------
-# A stratified random sample of the source entities without a partner is
+# A stratified random sample of the source entities without a partner (and of
+# those matched only by recall rounds, which stay in the population) is
 # searched by the judge without candidate lists; the share with a partner found
 # per stratum, weighted with the stratum sizes, estimates the missed
 # equivalences.
-# strata of the unmatched source entities outside excluded groups, assigned in
-# this order (the loss by excluded groups is measured apart, in the evaluation)
+# strata of this population outside excluded groups, assigned in this order
+# (the loss by excluded groups is measured apart, in the evaluation)
 RECALL_STRATA = ("neighbours", "rest")
 
 
@@ -320,7 +356,7 @@ class RecallParams(BaseModel):
 class RecallStratumEstimate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     stratum: str
-    size: int                 # unmatched source entities in the stratum
+    size: int                 # source entities of the population in the stratum
     judged: int               # sampled, without an error
     found: int                # of them, with a partner found, unsure or unfinished
     unfinished: int = 0       # of the found: the judge did not finish (counted as missed)
@@ -332,6 +368,9 @@ class RecallEstimate(BaseModel):
     """
     The recall of a round, relative to the judge: accepted / (accepted +
     missed), with a lower bound from the upper bounds of the missed ones.
+    The finds of earlier recall rounds are in accepted and stay in the
+    population: the missed ones are then too high by at most their number
+    (conservative).
     """
     model_config = ConfigDict(extra="forbid")
     round: int

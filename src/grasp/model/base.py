@@ -48,18 +48,25 @@ class UnexpectedApiResponse(ValueError):
 
 type OutageKind = Literal["rate_limit", "outage"]
 
+# in OpenWebUI's 422 error for its daily budget and its limit per minute, both
+# in its former JSON text (type budget_exceeded) and in its plain text since
+# December 2026
+OPENWEBUI_BUDGET_EXCEEDED_TEXT = "exceeded your daily budget"
+
 
 def outage_kind(error: Exception) -> OutageKind | None:
     """
     Whether the error of a model call is one that passes with time: a rate
-    limit (429; OpenWebUI's 422 budget_exceeded, which is also its limit per
-    minute) or an outage (403 or 5xx of a proxy, an html page instead of a
-    response, no connection); None for any other error.
+    limit (429; OpenWebUI's 422 with OPENWEBUI_BUDGET_EXCEEDED_TEXT, which is
+    also its limit per minute; still there after the waits, it is the daily
+    budget, and the caller may switch keys) or an outage (403 or
+    5xx of a proxy, an html page instead of a response, no connection); None
+    for any other error.
     """
     if isinstance(error, UnexpectedApiResponse):
         return "outage"
     status_code = getattr(error, "status_code", None)
-    if status_code == 429 or (status_code == 422 and "budget_exceeded" in str(error)):
+    if status_code == 429 or (status_code == 422 and OPENWEBUI_BUDGET_EXCEEDED_TEXT in str(error)):
         return "rate_limit"
     if status_code == 403 or (status_code is not None and status_code >= 500):
         return "outage"

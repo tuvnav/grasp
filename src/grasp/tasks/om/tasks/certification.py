@@ -8,8 +8,9 @@ task, which judges one pair per run.
 - run_one_shot: the one-shot judge, a single model call outside the GRASP loop
 - certify_stratum: fixed random order, counting, stop rule, certified pairs
 - certify: all strata of an alignment state
-- recall estimation: strata of the unmatched source entities, sample
-  allocation and drawing, the estimate and the stop criterion
+- recall estimation: strata of the unmatched source entities (with those
+  matched only by recall rounds, see handle_recall), sample allocation and
+  drawing, the estimate and the stop criterion
 
 The judge itself (one-shot, agentic, escalating), its logs and the resumption
 are up to the caller: certify only gets a judge function per stratum. Every
@@ -164,7 +165,11 @@ def wald_bounds(params: CertificationParams) -> tuple[float, float]:
 
 
 def stops_stratum(num_judged: int, num_with_partner: int, params: CandidateStopParams) -> bool:
-    """Whether the judging of a stratum of candidate units stops (CandidateStopParams)."""
+    """
+    Whether the judging of a stratum of candidate units stops
+    (CandidateStopParams); num_judged: the judgments finished without error,
+    in the drawn order.
+    """
     bar = max(2 * params.p_fp, 1 / params.max_judge_calls_per_pair)
     return num_judged >= params.min_units and num_with_partner / num_judged < bar
 
@@ -542,11 +547,13 @@ def retrieve_recall_strata(
         matched_entities: set[IRI]
         ) -> dict[str, frozenset[IRI]]:
     """
-    The unmatched entities of the KG (all partitions, without the members of
-    excluded groups) in the recall strata, disjoint, in the order of
-    RECALL_STRATA: neighbours of matched entities, the rest. The recall is
-    thus the recall within the scope of the profile; what the exclusions lose
-    is not estimated here.
+    The entities of the KG not in matched_entities (all partitions, without
+    the members of excluded groups) in the recall strata, disjoint, in the
+    order of RECALL_STRATA: neighbours of matched_entities, the rest. The
+    recall is thus the recall within the scope of the profile; what the
+    exclusions lose is not estimated here. matched_entities: the caller
+    leaves out those matched only by recall rounds, so they stay in the
+    population (handle_recall).
     """
     all_partitions = profile_partitions_to_grouping(kg_profile)
     excluded_groups = [group for group in kg_profile.groups if group.excluded]
@@ -603,7 +610,7 @@ def draw_consistent_sample(entities: frozenset[IRI], size: int, seed: int) -> li
     """
     The size entities with the smallest sample positions: the same in every
     run, and nested over the rounds (an entity drawn before and still in the
-    stratum is drawn again).
+    stratum is drawn again, also one matched since only by a recall round).
     """
     return sorted(entities, key=lambda entity: (sample_position(entity, seed), entity))[:size]
 

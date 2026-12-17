@@ -1,7 +1,7 @@
 """
 Resolving the input of a task: the KG managers of the source and target KG
-(by name), the alignment state, the strategy history and the entity
-memberships.
+(by name), the alignment state, the strategy history, the judged candidates
+and the entity memberships.
 """
 from typing import Any
 
@@ -13,12 +13,15 @@ from grasp.tasks.base import GraspTask
 from grasp.tasks.om.data_models.alignment_state import AlignmentState
 from grasp.tasks.om.data_models.candidates import StrategyHistory
 from grasp.tasks.om.data_models.profile import EntityMemberships
+from grasp.tasks.om.data_models.verification import JudgedCandidates
 from grasp.tasks.om.foundation.types import IRI, Side
 from grasp.tasks.om.kg_operations.grouping import retrieve_entity_memberships
 
 # the key of the entity memberships in a task input: passed as the object
 # itself (large; a task runs in the process of its caller), not serialized
 ENTITY_MEMBERSHIPS_KEY = "entity_memberships"
+# the key of the judged candidates in the input of the candidate stage (serialized)
+JUDGED_CANDIDATES_KEY = "judged_candidates"
 
 
 def managers_by_side(task: GraspTask, source_kg: str, target_kg: str) -> dict[Side, KgManager]:
@@ -40,6 +43,19 @@ def resolve_strategy_history(input: Any) -> StrategyHistory:
     except ValidationError as error:
         raise ValueError(
             f"Invalid StrategyHistory under the key 'strategy_history': {error}"
+            ) from error
+
+
+def resolve_judged_candidates(input: Any) -> JudgedCandidates:
+    """
+    The JudgedCandidates serialized under JUDGED_CANDIDATES_KEY of the input;
+    without them none (the first round, or a task run on its own).
+    """
+    try:
+        return JudgedCandidates.model_validate(input.get(JUDGED_CANDIDATES_KEY) or {})
+    except ValidationError as error:
+        raise ValueError(
+            f"Invalid JudgedCandidates under the key {JUDGED_CANDIDATES_KEY!r}: {error}"
             ) from error
 
 

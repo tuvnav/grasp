@@ -1,5 +1,5 @@
 """
-The candidate stage (in progress): candidates of a key or vector strategy for
+The candidate stage: candidates of a key, vector or neighbour strategy for
 the entities of a population, on both sides of a KG pair.
 
 Per strategy (run_strategy):
@@ -76,6 +76,7 @@ from grasp.tasks.om.data_models.candidates import (
     POPULATION_REST,
     ValuePatternSource,
 )
+from grasp.tasks.om.data_models.verification import JudgedCandidates
 from grasp.tasks.om.data_models.profile import (
     EntityMemberships,
     StructureRelationKind,
@@ -138,7 +139,8 @@ from grasp.tasks.om.tasks.prompting import (
     load_prompt,
 )
 from grasp.tasks.om.tasks.task_input import (
-    managers_by_side, resolve_alignment_state, resolve_entity_memberships, resolve_strategy_history,
+    managers_by_side, resolve_alignment_state, resolve_entity_memberships, resolve_judged_candidates,
+    resolve_strategy_history,
 )
 from grasp.utils import FunctionCallException, format_section
 from pydantic import ValidationError
@@ -703,6 +705,8 @@ class CandidateTaskState:
     entity_memberships: EntityMemberships  # from the input (retrieved in the setup if missing)
     # what the strategy families of the earlier rounds contributed (empty in the first round)
     strategy_history: StrategyHistory = field(default_factory=StrategyHistory)
+    # the candidates judged with each entity in the earlier rounds (lists of them only are not judged again)
+    judged_candidates: JudgedCandidates = field(default_factory=JudgedCandidates)
     runs: dict[str, tuple[Generator, StrategyResult]] = field(default_factory=dict)
     # how entities are shown, per side; keeps the names retrieved so far
     entity_displays: dict[Side, EntityDisplay] = field(default_factory=dict)
@@ -861,7 +865,8 @@ def parse_run_ensemble(state: CandidateTaskState, runs: Any) -> RunEnsemble:
 def evaluate_run_ensemble(state: CandidateTaskState, fn_args: dict) -> str:
     """
     Merges the candidate lists of tried runs and shows the merge on the
-    entities where it equals a merge of full runs.
+    entities where it equals a merge of full runs, with the share of lists
+    judged before (not judged again; per Venn cell the share of their pairs).
     """
     run_ensemble = join_families(parse_run_ensemble(state, fn_args.get("runs")), state.runs)
     merged = merge_candidate_runs(
@@ -874,7 +879,7 @@ def evaluate_run_ensemble(state: CandidateTaskState, fn_args: dict) -> str:
     state.merged_candidates = merged
     evaluations = {
         side: evaluate_merged_candidates(
-            merged, side, NUM_CELL_EXAMPLES, NUM_TOO_AMBIGUOUS_EXAMPLES, NUM_SHOWN_TIED_CANDIDATES
+            merged, side, state.judged_candidates, NUM_CELL_EXAMPLES, NUM_TOO_AMBIGUOUS_EXAMPLES, NUM_SHOWN_TIED_CANDIDATES
             )
         for side in SIDES
     }
@@ -1543,6 +1548,12 @@ def format_ensemble_evaluation_of_side(
         ]
     if evaluation.num_with_list:
         items.append(Item(
+            f"judged before: {format_share(evaluation.num_judged_before / evaluation.num_with_list)} of the lists "
+            f"(a judge has seen every candidate of the list with the entity in an earlier round and set no "
+            f"partner; such lists are not judged again, they add nothing)"
+            ))
+    if evaluation.num_with_list:
+        items.append(Item(
             "list length (share of the lists):",
             [
                 Item(f"{name}: {format_share(count / evaluation.num_with_list)}")
@@ -1552,7 +1563,9 @@ def format_ensemble_evaluation_of_side(
         items.append(Item(
             "pairs by the families of the runs that selected them, each with its strength (Venn cells)",
             [
-                Item(f"{format_venn_cell(cell)}: {num_pairs} pairs")
+                Item(f"{format_venn_cell(cell)}: {num_pairs} pairs" + (
+                    f", {format_share(evaluation.judged_before_pairs_by_cell[cell] / num_pairs)} of them "
+                    f"in lists judged before" if cell in evaluation.judged_before_pairs_by_cell else ""))
                 for cell, num_pairs in evaluation.pairs_by_cell
                 ]
             ))
@@ -2023,9 +2036,13 @@ def rules() -> list[str]:
 class OMCandidateTask(GraspTask):
     """
     The candidate stage: the LLM tries candidate generators and selects those
-    that are run in full later. Input: a dict with source_kg, target_kg (names
-    of the configured KGs) and alignment_state (a serialized AlignmentState with
-    the profiles and the equivalences found so far).
+    that are run in full later. Input: a dict with alignment_state (a
+    serialized AlignmentState with the profiles, which name the KGs, and the
+    equivalences found so far) and optionally strategy_history (a serialized
+    StrategyHistory; without it the first round, with baseline runs),
+    judged_candidates (a serialized JudgedCandidates; without it none) and
+    entity_memberships (the EntityMemberships; without them retrieved), see
+    task_input.py.
     """
     name = "om-candidates"
     state: CandidateTaskState
@@ -2039,6 +2056,7 @@ class OMCandidateTask(GraspTask):
             alignment_state=alignment_state,
             entity_memberships=entity_memberships,
             strategy_history=resolve_strategy_history(input),
+            judged_candidates=resolve_judged_candidates(input),
             entity_displays={
                 side: EntityDisplay(
                     kg_managers[side], alignment_state.get_kg_profile(side),

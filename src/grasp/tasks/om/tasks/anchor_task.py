@@ -562,8 +562,8 @@ def anchor_function_definitions() -> list[dict]:
                 "Tries a key strategy in a trial run and shows its "
                 "anchors: pairs whose key no other competing entity of either knowledge graph shares. It "
                 "shows how many entities get an anchor, how many share a key but stay ambiguous, how many "
-                "anchors are head anchors (their name is part of longer names, e.g. 'paper' of 'poster "
-                "paper', so they may name a broader or narrower thing), the existing equivalences found "
+                "anchors are head anchors (their name is part of longer names, e.g. 'card' of 'credit "
+                "card', so they may name a broader or narrower thing), the existing equivalences found "
                 "again, keys shared by too many entities, and examples. The run gets an id (run-N)."
                 ),
             "parameters": inline_schema(AnchorStrategyArguments),
@@ -707,9 +707,12 @@ ANCHOR_FUNCTIONS: dict[str, Callable[[CandidateTaskState, dict], str]] = {
 
 class OMAnchorTask(GraspTask):
     """
-    The anchor stage. Input: a dict with source_kg, target_kg (names of the
-    configured KGs; may be omitted with exactly two KGs) and alignment_state
-    (a serialized AlignmentState with the profiles and the equivalences so far).
+    The anchor stage. Input: a dict with alignment_state (a serialized
+    AlignmentState with the profiles, which name the KGs, and the equivalences
+    so far) and optionally strategy_history (a serialized StrategyHistory;
+    without it the first anchor round, with baseline runs) and
+    entity_memberships (the EntityMemberships; without them retrieved), see
+    task_input.py.
     """
     name = "om-anchors"
     state: CandidateTaskState

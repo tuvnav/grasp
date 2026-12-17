@@ -1,5 +1,5 @@
 """
-Selection of the collected candidates (kg_operations/value_comparison.py)
+Selection of the collected candidates (kg_operations/candidate_generation.py)
 by the `Selection` settings, and its summary for the LLM. Every function returns
 new values and changes nothing it gets, so a selection can be repeated with
 other settings on the same collection.
@@ -25,8 +25,8 @@ from grasp.tasks.om.data_models.candidates import (
 
     )
 from grasp.tasks.om.data_models.verification import (
-    CertificationResult, GetCandidateLayersOf, GetCandidateSignalsOf, FocusEntity, JudgingUnit, ListedCandidate,
-    UnitJudgment,
+    CertificationResult, GetCandidateLayersOf, GetCandidateSignalsOf, FocusEntity, JudgedCandidates, JudgingUnit,
+    ListedCandidate, UnitJudgment,
 )
 from grasp.tasks.om.foundation.text_normalization import EXTENDED_LEVELS, NormalizationLevel, normalization_level_order, words
 from grasp.tasks.om.foundation.types import IRI, SIDES, EntityKey, EntityPairKey, Side
@@ -629,6 +629,7 @@ def to_source_target_pair(
 def evaluate_merged_candidates(
         merged: MergedCandidates,
         side: Side,
+        judged_candidates: JudgedCandidates,
         num_cell_examples: int,
         num_too_ambiguous_examples: int,
         num_shown_tied_candidates: int,
@@ -636,9 +637,14 @@ def evaluate_merged_candidates(
         ) -> EnsembleEvaluation | None:
     """
     The merge on the evaluable entities of one side (None: not measurable):
-    how many get a list, how long the lists are, what the budget cuts, the
-    pairs of the lists per Venn cell (only pairs of evaluable entities: the
-    whole Venn index also holds pairs of entities whose lists are incomplete),
+    how many get a list, how long the lists are, what the budget cuts, which
+    lists were judged before (JudgedCandidates: their units are not judged
+    again; checked here on the round's cut list, while a unit also lists
+    earlier candidates and proposals and a mutual unit needs both lists
+    judged before, so a few of these units are judged again), the pairs of
+    the lists per Venn cell with those in lists judged before (only pairs of
+    evaluable entities: the whole Venn index also holds pairs of entities
+    whose lists are incomplete),
     a random pair of each of the largest cells and random too ambiguous
     entities with the first candidates of their first sublayer.
     """
@@ -649,8 +655,10 @@ def evaluate_merged_candidates(
     pairs_by_cell: dict[frozenset[str], list[EntityPairKey]] = {}
     list_length_counter: Counter[str] = Counter()
     too_ambiguous: list[IRI] = []
+    judged_before_pairs_by_cell: Counter[frozenset[str]] = Counter()
     num_with_list = 0
     num_cut_by_budget = 0
+    num_judged_before = 0
     for entity in sorted(evaluable):
         entity_key = (side, entity)
         if entity_key in merged.too_ambiguous_entities:
@@ -663,9 +671,12 @@ def evaluate_merged_candidates(
         list_length_counter[list_length_class(len(candidates))] += 1
         if len(candidates) < len(flatten_layers(merged.uncut_pareto_layers_by_entity[entity_key])):
             num_cut_by_budget += 1
+        judged_before = judged_candidates.has_only_judged_candidates(side, entity, candidates)
+        num_judged_before += judged_before
         for candidate in candidates:
             cell = cell_by_pair[to_source_target_pair(side, entity, candidate)]
             pairs_by_cell.setdefault(cell, []).append((entity, candidate))
+            judged_before_pairs_by_cell[cell] += judged_before
 
     cells_largest_first = sorted(pairs_by_cell, key=lambda cell: (-len(pairs_by_cell[cell]), sorted(cell)))
     random_generator = random.Random(seed)
@@ -683,10 +694,12 @@ def evaluate_merged_candidates(
         num_with_list=num_with_list,
         num_too_ambiguous=len(too_ambiguous),
         num_cut_by_budget=num_cut_by_budget,
+        num_judged_before=num_judged_before,
         list_length_counts={
             name: list_length_counter[name] for _, _, name in LIST_LENGTH_CLASSES if list_length_counter[name]
         },
         pairs_by_cell=[(cell, len(pairs_by_cell[cell])) for cell in cells_largest_first],
+        judged_before_pairs_by_cell={cell: count for cell, count in judged_before_pairs_by_cell.items() if count},
         cell_examples=cell_examples,
         too_ambiguous_examples=too_ambiguous_examples,
     )
@@ -835,21 +848,23 @@ def build_judging_units(
         max_listed_candidates: int
         ) -> list[tuple[JudgingUnit, str]]:
     """
-    The units of the candidate judging, each with its stratum (for the
-    evaluation only): every mutual pair (each entity the other's only best
-    candidate) with both lists, and every other entity with a cut list of
-    this round, on both sides, alone. An entity of a mutual pair is judged
-    once, in the pair (its judge sees both lists and may set another partner
-    for either entity; in the pilot, the pair and the two single units never
-    disagreed), and lies in exactly one stratum. The list of a
-    focus entity holds every candidate the strategies found so far, this and
-    earlier stages (candidate_layers_of: the global Pareto layers over all
-    runs), whole layers up to max_listed_candidates, each candidate with its
-    layer and the evidence of every run that found it (evidence_of). The
-    units and their strata come from this round's cut lists: stratum = kind/
-    cell of the best pairs (the families of all tied best candidates
-    together, not one of them by IRI order)/length class of the cut list, e.g.
-    "source/key+vector/2-3".
+    The units of the candidate judging, each with its stratum (for the stop
+    rule and the evaluation; not shown to the judge): every mutual pair
+    (each entity the other's only best candidate) with both lists, and every
+    other entity with a cut list of this round, on both sides, alone. An
+    entity of a mutual pair is judged once, in the pair (its judge sees both
+    lists and may set another partner for either entity; in the pilot, the
+    pair and the two single units never disagreed), and lies in exactly one
+    stratum. The list of a focus entity holds every candidate the strategies
+    found so far, this and earlier stages, and the judges' proposals
+    (candidate_layers_of: the global Pareto layers over all runs; rejected
+    partners are not taken out), whole layers up to max_listed_candidates,
+    each candidate with its layer and the evidence of every run that found
+    it (evidence_of). The units and their
+    strata come from this round's cut lists: stratum = kind/cell of the best
+    pairs (the families of all tied best candidates together, not one of them
+    by IRI order)/length class of the cut list, e.g. "source/key+vector/2-3".
+    The caller leaves out the units judged before (JudgedCandidates).
     """
     layers_by_entity = merged_candidates.pareto_layers_by_entity
     venn_cell_by_pair = families_by_pair(merged_candidates.venn_index)
@@ -1271,9 +1286,11 @@ def candidate_round_outcomes(
     """
     Per strategy family of a candidate round: the pairs of the cut lists by
     their strength in the family (the Venn cells), those it alone found, the
-    pairs of a judged unit's lists (checked) and of them those a judge set
-    (accepted; the others are not counted as rejected: a list of five with
-    one partner is a success). A pair of several families counts for each.
+    pairs of the lists of a unit judged without error in this round
+    (checked; the units judged before are not judged again, their pairs are
+    not checked) and of them those a judge set (accepted; the others are not
+    counted as rejected: a list of five with one partner is a success). A
+    pair of several families counts for each.
     """
     ensemble = merged_candidates.run_ensemble
     outcomes = {

@@ -658,7 +658,8 @@ def entity_pairs_to_candidates[P: EntityPair](
       stays at its rank, so that the next one does not move to the front),
     - otherwise a rival outside the population (counted by its groups and by the
       rank key of the pair).
-    Pairs with both entities outside their population are left out.
+    Pairs with both entities outside their population are left out. A rejected
+    pair stays a candidate (it counts as judged: JudgedCandidates).
     """
     already_matched_entities = {
         side: set(existing_equivalences[side])

@@ -4,10 +4,13 @@ Equivalences between entities of two KGs, and their history.
 The history is a list of events per equivalence, in the order of the
 ledger (an append-only ledger of the orchestration): proposed (a hint, e.g. a
 pair set by a judge for an entity outside its focus), accepted or rejected
-(by a judge, with a stratum, or later by a conflict resolution or a repair).
-The last accepted or rejected event determines the status; who decided and
-how is in the provenance. Apart from that, each candidate list a stage showed
-for an entity is kept per entity (its candidates in rank order: shown, not
+(by a judge, with a stratum: rejected by the anchor judging or for a mutual
+pair its judge did not set; a conflict resolution or a repair could decide
+too, not implemented). The last accepted or rejected event determines the
+status; who decided and how is in the provenance. A rejected pair is not
+taken out of later candidate lists: it counts as judged (JudgedCandidates).
+Apart from that, each candidate list a stage showed to a judge that finished
+without error is kept per entity (its candidates in rank order: shown, not
 rejected when not chosen). The record of an entity is a view computed from
 both.
 """
@@ -109,8 +112,10 @@ class EquivalenceEvent(BaseModel):
 
 class CandidateListEvent(BaseModel):
     """
-    The candidate list a stage showed for an entity (to a judge), its
-    candidates in rank order (best first). Being listed changes no status.
+    The candidate list a stage showed for an entity (to a judge that finished
+    without error), its candidates in rank order (best first). Being listed
+    changes no status; the candidates count as judged with the entity
+    (JudgedCandidates).
     """
     model_config = ConfigDict(extra="forbid", frozen=True)
     sequence: int

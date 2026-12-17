@@ -29,7 +29,7 @@ class ValueRow:
     entity: IRI
     group_name: str             # group of the population the entity was retrieved for
     role_name: str              # role of the value: "names", "synonyms", ... or "own" (own pattern)
-    raw_projection_value: str   # normalized keys are derived in value_comparison
+    raw_projection_value: str   # normalized keys are derived in kg_operations/candidate_generation.py
     value_language: str | None   # language tag of a literal, if any (multilingual tracks)
 
 
@@ -865,7 +865,8 @@ class FamilyRoundOutcome(BaseModel):
     round: int
     num_pairs_by_strength: dict[str, int]  # exact / several_types / one_type -> pairs
     num_pairs_of_this_family_only: int
-    checked: int                       # pairs a judge looked at
+    # pairs a judge looked at in this round (not those of units judged before: not judged again)
+    checked: int
     accepted: int                      # checked pairs a judge accepted
 
 
@@ -932,8 +933,11 @@ class EnsembleEvaluation:
     num_with_list: int
     num_too_ambiguous: int
     num_cut_by_budget: int  # lists that lost candidates to the budget
+    # lists whose candidates were all judged with the entity before (JudgedCandidates: not judged again)
+    num_judged_before: int
     list_length_counts: dict[str, int]  # lists per length class ("1", "2-3", ...)
     pairs_by_cell: list[tuple[frozenset[str], int]]  # number of pairs per Venn cell, largest first
+    judged_before_pairs_by_cell: dict[frozenset[str], int]  # of them, the pairs of lists judged before
     cell_examples: list[tuple[frozenset[str], IRI, IRI]]  # cell, entity, its candidate in the cell
     # entity, size of its first sublayer, the first candidates of it
     too_ambiguous_examples: list[tuple[IRI, int, list[IRI]]]

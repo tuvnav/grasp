@@ -1,11 +1,13 @@
 """
 State of the alignment of one KG pair, passed through the stages after the KG
-profiles (the anchor stage later, the candidate stage now):
+profiles (cross-KG competition, anchor round, candidate and recall rounds):
     source, target                the profiles of the two KGs: the working profiles
                                   of the pair (copies of the profile pipeline's
                                   output, changed only here by the stages of the pair)
     equivalences                  the equivalences accepted so far
-    rejected_equivalences         the equivalences rejected so far (not proposed again)
+    rejected_equivalences         the equivalences rejected so far (they stay in the
+                                  candidate lists, as judged candidates: see
+                                  JudgedCandidates)
     cross_kg_non_competing_pairs  partitions of the two KGs that do not compete
 
 The two equivalence lists are a snapshot of the current decisions: their
