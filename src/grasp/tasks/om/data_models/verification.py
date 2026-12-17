@@ -278,8 +278,8 @@ class CandidateStopParams(BaseModel):
     1 / max_judge_calls_per_pair: a pair costs more judge calls than that.
     Derived and simulated in claude_scripts/simulate_stop_rule.py. In
     parallel, the rule sees the judgments in the drawn order; units started
-    before the stop are judged and kept, but not counted
-    (handle_candidate_judging.StratumJudging).
+    before the stop are judged but not used, so the result does not depend
+    on the number of workers (handle_candidate_judging.StratumJudging).
     """
     model_config = ConfigDict(extra="forbid")
     min_units: int = 10

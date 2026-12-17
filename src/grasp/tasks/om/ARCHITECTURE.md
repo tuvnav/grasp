@@ -111,7 +111,7 @@ next stage gets the alignment state updated from the ledger.
   4. judged candidates (`JudgedCandidates`, from `AlignmentLedger.get_judged_candidates`): a unit none of whose focus entities has a candidate that was not judged with it before is not judged again; the candidate stage shows the share of such lists.
 - **Candidate judging** (`handle_candidate_judging.py`, `tasks/search_verify_task.py`):
   1. per unit, `om-search-verify` (variant `CandidateJudgeVariant`) judges the lists and searches beyond them;
-  2. the strata form one queue, each in seeded random order until its stop rule (`judge_strata_in_queue`; `tasks/certification.py`: `stops_stratum`), in parallel over `parallel_judging.py`; units not judged stay unmatched;
+  2. the strata form one queue, each in seeded random order until its stop rule (`judge_strata_in_queue`; `tasks/certification.py`: `stops_stratum`), in parallel over `parallel_judging.py`; judgments of units started before the stop are not used (the result does not depend on the number of workers); units not judged stay unmatched;
   3. ledger: per focus entity its candidate list (judgments finished without error); an equivalence accepted if it touches a focus entity, else proposed; a mutual pair the judge did not set rejected.
 - **Recall estimation** (`handle_recall.py`, `tasks/certification.py`):
   1. strata of the unmatched source entities outside excluded groups (neighbours of matched entities, rest); a consistent sample, allocated per stratum;
