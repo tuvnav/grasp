@@ -1,7 +1,6 @@
 """
 Entities shown to the LLM, the same in all stages (EntityDisplay.show), in
-three views of one concept (EntityView; presets SHORT_VIEW, MIDDLE_VIEW,
-LONG_VIEW):
+views of one concept (EntityView; presets SHORT_VIEW, LONG_VIEW):
     line     'large intestine <mouse:MA_1>', optionally with further names and
              synonyms: '... (names: "Dickdarm"@de; synonyms: "colon", +1 more)'
     context  the line, then everything the KG says about the entity (names,
@@ -363,7 +362,7 @@ def retrieve_predicate_usage(
 class EntityDisplay:
     """
     How the entities of one KG are shown. Each entity with the roles of its
-    groups (entity_roles); objects outside the entity space without a name
+    groups (effective_roles_of_entity); objects outside the entity space without a name
     are only counted in a context (e.g. images). group_names_by_entity: the
     profile groups of the entities of the entity space (EntityMemberships);
     without them the groups of the shown entities are queried.

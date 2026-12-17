@@ -27,7 +27,7 @@ derived: KG-wide roles used in the group, minus removed, plus added. The group
 task shows the LLM the effective roles and computes the delta when it finishes
 (diff_roles), so the LLM never edits a delta itself. An entity in several groups
 gets the KG-wide roles minus the removed of all its groups, plus their added
-(entity_roles).
+(effective_roles_of_entity).
 
 Findings are short notes of a stage for the stages after it and for later
 prompts (they replace the structural notes when these are missing). Later

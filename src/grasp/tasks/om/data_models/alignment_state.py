@@ -18,7 +18,7 @@ changed in place; the index over them is built when the state is constructed.
 
 Competition: uniqueness, ambiguity and rank of a candidate are measured against
 all entities of both KGs except those in partitions that do not compete with its
-partition. Partitions (profile stage b1) are exclusive, so the partition of an
+partition. Partitions (profile stage b) are exclusive, so the partition of an
 entity and thus its competitors are unique. Each fact has one place: within a KG,
 the non-competing pairs of its profile; across the KGs, the non-competing pairs
 here (none at the start: every partition competes until a stage of the pair
@@ -77,7 +77,6 @@ class AlignmentState(BaseModel):
     cross_kg_non_competing_pairs: list[CrossKgNonCompetingPartitionPair] = []
     # per entity its accepted and its rejected equivalences (built from the lists)
     _accepted_by_entity: dict[EntityKey, list[Equivalence]] = PrivateAttr(default_factory=dict)
-    _rejected_by_entity: dict[EntityKey, list[Equivalence]] = PrivateAttr(default_factory=dict)
     _existing_equivalences: ExistingEquivalences = PrivateAttr(default_factory=dict)
 
     @model_validator(mode="after")
@@ -106,7 +105,6 @@ class AlignmentState(BaseModel):
 
     def model_post_init(self, context: Any) -> None:
         self._accepted_by_entity = index_by_entity(self.equivalences)
-        self._rejected_by_entity = index_by_entity(self.rejected_equivalences)
         self._existing_equivalences = build_existing_equivalences_index(self.equivalences)
 
     @classmethod
@@ -177,14 +175,6 @@ class AlignmentState(BaseModel):
     def equivalences_of(self, entity: EntityKey) -> list[Equivalence]:
         """The accepted equivalences of the entity (side, IRI)."""
         return list(self._accepted_by_entity.get(entity_key(entity), []))
-
-    def rejected_partners(self, entity: EntityKey) -> set[IRI]:
-        """The entities of the other side rejected as partners of the entity."""
-        side, iri = entity_key(entity)
-        return {
-            partner for equivalence in self._rejected_by_entity.get((side, iri), [])
-            if (partner := equivalence.partner_of(side, iri)) is not None
-            }
 
     def get_kg_profile(self, side: Side) -> KgProfile:
         return self.source_kg_profile if Side(side) == Side.SOURCE else self.target_kg_profile

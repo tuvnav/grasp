@@ -38,7 +38,7 @@ from grasp.utils import FunctionCallException
 BIND_RE = re.compile(r"\bBIND\s*\(", re.IGNORECASE)
 BINDS_SUBJECT_RE = re.compile(r"\bAS\s+\?s\b", re.IGNORECASE)
 
-# kinds of the default partitions (stage b1), in order: the first match wins
+# kinds of the default partitions (stage b), in order: the first match wins
 KINDS = tuple(KIND_ALTERNATIVES)
 
 
