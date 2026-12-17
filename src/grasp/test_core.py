@@ -164,9 +164,9 @@ class TextAnswerModel(FakeModel):
         return response
 
 
-def run_with(model_factory, max_steps: int, final: bool = True):
+def run_with(model_factory, max_steps: int, final: bool = True, task_class: type[DummyTask] = DummyTask):
     config = GraspConfig(max_steps=max_steps, budget_warning_fraction=None)
-    task = DummyTask([], config, final=final)
+    task = task_class([], config, final=final)
     model = model_factory(config)
     original = core.get_task
     core.get_task = lambda *args, **kwargs: task
@@ -207,4 +207,42 @@ def test_a_text_answer_ends_a_task_without_final_functions_as_before():
     model, events = run_with(lambda config: TextAnswerModel(config, {2}), max_steps=4, final=False)
     assert not [e for e in events if e["type"] == "finish_reminder"]
     assert len(model.calls) == 2
+    assert events[-1]["output"] == {"submitted": False}
+
+
+class WorkOrSubmitInFinalStepTask(DummyTask):
+    """Offers 'work' in the final step as well (like the judge, whose final
+    step offers set_equivalence and finish)."""
+
+    def final_step_functions(self) -> list[dict] | None:
+        return [WORK, SUBMIT]
+
+
+class WorkInFirstFinalStepModel(FakeModel):
+    """Calls only 'work' in its first final step (like DeepSeek, which sets a
+    last equivalence there and leaves out the finish it meant), 'submit' in
+    the final steps after it."""
+
+    def call(self, messages, fns, config=None) -> Response:
+        response = super().call(messages, fns, config)
+        num_final_steps = sum(1 for _, tool_choice in self.calls if tool_choice == "required")
+        if num_final_steps > 1:
+            return Response(id=response.id, tool_calls=[
+                ToolCall(id=uuid.uuid4().hex, name="submit", args={"step": len(self.calls)})])
+        return response
+
+
+def test_a_final_step_that_does_not_end_the_task_gets_one_more_final_step():
+    model, events = run_with(WorkInFirstFinalStepModel, max_steps=4, task_class=WorkOrSubmitInFinalStepTask)
+    # step 4 (final) only works; step 5 is one more final step, in which the model submits
+    assert len(model.calls) == 5
+    assert model.calls[3:] == [(["work", "submit"], "required")] * 2
+    assert [e["final"] for e in events if e["type"] == "budget"] == [True, True]
+    assert events[-1]["output"] == {"submitted": True}
+
+
+def test_more_final_steps_are_limited():
+    # a model that never submits: the run ends after the extra final steps
+    model, events = run_with(FakeModel, max_steps=3, task_class=WorkOrSubmitInFinalStepTask)
+    assert len(model.calls) == 3 + core.MAX_FINISH_REMINDERS
     assert events[-1]["output"] == {"submitted": False}

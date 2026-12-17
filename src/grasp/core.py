@@ -105,8 +105,10 @@ def system_instructions(
 
 
 # how often a run of a task that ends only with a function call (see
-# GraspTask.final_step_functions) is reminded after an answer without one;
-# some models (e.g. DeepSeek behind OpenWebUI) ignore tool_choice "required"
+# GraspTask.final_step_functions) is reminded after an answer without one, or
+# gets one more final step after a final step that did not end the task; some
+# models (e.g. DeepSeek behind OpenWebUI) ignore tool_choice "required", or
+# set a last equivalence in the final step and leave out the finish they meant
 MAX_FINISH_REMINDERS = 2
 
 
@@ -471,6 +473,13 @@ def generate(
             if task.done(tool_call.name):
                 # we are done
                 should_stop = True
+
+        if final_fns and not should_stop and finish_reminders < MAX_FINISH_REMINDERS:
+            # the final step called functions, but none ended the task: one
+            # more final step (with its budget message), so the task can end
+            finish_reminders += 1
+            budget.max_steps += 1
+            logger.warning(f"Final step did not end the task ({finish_reminders}/{MAX_FINISH_REMINDERS}): one more final step")
 
         # only log now to show also tool calls results
         logger.debug(format_response(response))
