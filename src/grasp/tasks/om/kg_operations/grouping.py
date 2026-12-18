@@ -227,12 +227,6 @@ def default_non_competing_pairs(
         ]
 
 
-# a membership query runs once per run (EntityMemberships) or per strategy run
-# (inline groups) and may scan the whole KG: a cold QLever cache can take
-# longer than the read timeout of other queries
-MEMBERSHIP_READ_TIMEOUT = 60
-
-
 def retrieve_members(
         manager: KgManager, membership_sparql: str, entity_space: Iterable[str] = ()
         ) -> set[IRI]:
@@ -243,7 +237,7 @@ def retrieve_members(
     query = f"SELECT DISTINCT ?s WHERE {{ {membership_sparql} FILTER(isIRI(?s)) }}"
     space = tuple(entity_space)
     return {
-        IRI(row["s"].value) for row in select_rows(manager, query, MEMBERSHIP_READ_TIMEOUT)
+        IRI(row["s"].value) for row in select_rows(manager, query)
         if not space or row["s"].value.startswith(space)
         }
 

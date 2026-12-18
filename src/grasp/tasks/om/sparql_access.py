@@ -19,7 +19,7 @@ from grasp.sparql.types import AskResult, SelectResult, Binding
 from grasp.sparql.utils import prepare_identifier_for_sparql
 from grasp.utils import FunctionCallException
 from grasp.build.data import stream_json
-from grasp.sparql.utils import READ_TIMEOUT, execute
+from grasp.sparql.utils import execute
 
 from grasp.tasks.om.foundation.types import IRI, BindingType, BlankNodeTree
 
@@ -38,7 +38,12 @@ PREFIX_RE = re.compile(
 IRI_REFERENCE = re.compile(r"<[^\s<>\"{}|^`\\]*>")
 # characters not allowed in a SPARQL IRI reference
 INVALID_IRI_CHARACTERS = re.compile(r'[\s<>"{}|^`\\]')
-# statistics queries of the profile may take longer than a query of the model
+# the pipeline's own queries (statistics, values, memberships; select_rows)
+# may take longer than a query of the model: 6 s to connect, 120 s for the
+# answer, and 120 s to read the whole result (the 10 s for a query of the
+# model are too short there: the reading also waits for the pipeline process,
+# which is busy and large while it prepares a round: 9.4 GB in round 3 of a
+# test run, while QLever had sent the result after 1.2 s)
 STATS_TIMEOUT = (6, 120)
 
 
@@ -189,17 +194,16 @@ def stream_rows(manager: KgManager, sparql: str) -> Iterator[dict]:
         raise ValueError(query_failure_message(error)) from error
 
 
-def select_rows(
-        manager: KgManager, sparql: str, read_timeout: float = READ_TIMEOUT
-        ) -> list[dict[str, Binding]]:
+def select_rows(manager: KgManager, sparql: str) -> list[dict[str, Binding]]:
     """
-    Rows of a SELECT query as variable -> binding (unbound variables are missing).
+    Rows of a SELECT query of the pipeline as variable -> binding (unbound
+    variables are missing), with the timeouts STATS_TIMEOUT.
     """
     result = execute(
         prepare_query(manager, sparql),
         manager.endpoint,
         STATS_TIMEOUT,
-        read_timeout,
+        STATS_TIMEOUT[1],
         0,
         manager.headers, manager.params, None, manager.auth)
     if not isinstance(result, SelectResult):
