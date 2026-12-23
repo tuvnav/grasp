@@ -102,7 +102,7 @@ from grasp.tasks.om.foundation.text_normalization import (
 from grasp.tasks.om.foundation.text_vectors import Vectorizer
 from grasp.tasks.om.foundation.types import IRI, SIDES, EntityKey, EntityPairKey, Side
 from grasp.tasks.om.kg_operations.candidate_selection import (
-    NAME_ROLES, STRENGTH_DESCRIPTIONS, strategy_type, compares_names, evaluate_merged_candidates, filter_informative_matches, flatten_layers, join_families,
+    NAME_ROLES, STRENGTH_DESCRIPTIONS, strategy_type, compares_names, evaluate_merged_candidates, filter_informative_matches, flatten_layers, get_specificity_by_name_anchor, join_families,
     merge_candidate_runs,
     select_candidates, summarize_candidate_selection,
 )
@@ -629,6 +629,10 @@ def run_strategy(
 
     # 2. select
     selected = select_candidates(collected, generator.selection)
+    specificity_by_name_anchor = (
+        get_specificity_by_name_anchor(generator, selected, value_wordsets)
+        if value_wordsets is not None else None
+        )
 
     # 3. summarize over the whole population of each side
     # (on a sampled side: over the sample)
@@ -660,7 +664,7 @@ def run_strategy(
             for pair in equivalences
             ),
         hubs=hubs,
-        value_wordsets=value_wordsets,
+        specificity_by_name_anchor=specificity_by_name_anchor,
         normalization_examples=normalization_examples,
         confirmed_equivalence_cosines=confirmed_equivalence_cosines,
         )

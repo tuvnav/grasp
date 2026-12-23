@@ -827,10 +827,13 @@ class StrategyResult[H: Hub]:
     # keys/texts with too many entity pairs to pair them
     # (a list of KeyHub, VectorHub or NeighbourHub)
     hubs: Sequence[H]  # make Pyright happy: list not covariant
-    # key strategy: per side the word sets of all values compared (the
-    # competition set, not only the population), to tell head anchors from
-    # specific ones; None: another strategy
-    value_wordsets: dict[Side, frozenset[frozenset[str]]] | None = None
+    # key strategy over names: per unique pair of the run's own selection its
+    # specificity (head or specific) and information content against the word
+    # sets of all values compared (the competition set, not only the
+    # population; get_specificity_by_name_anchor); None: another strategy.
+    # Only these, not the word sets: those grow with the values (GBs per
+    # tried run on large KGs)
+    specificity_by_name_anchor: dict[EntityPairKey, tuple[AnchorSpecificity, float]] | None = None
     # key strategy: per side a few values through its transforms and levels;
     # None: another strategy
     normalization_examples: dict[Side, list[NormalizationExample]] | None = None

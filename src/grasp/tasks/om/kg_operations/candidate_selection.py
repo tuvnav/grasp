@@ -1006,47 +1006,67 @@ def anchor_wordset(
 
 
 def unique_key_candidates(
-        result: StrategyResult
+        selected: dict[EntityKey, SelectedCandidates]
         ) -> dict[EntityPairKey, KeyCandidate]:
     """The unique pairs of a key run (the anchor rule), with the source entity's candidate."""
     pairs: dict[EntityPairKey, KeyCandidate] = {}
-    for (side, entity), selected in result.selected.items():
-        if side != Side.SOURCE or selected.unique_candidate is None:
+    for (side, entity), selected_candidates in selected.items():
+        if side != Side.SOURCE or selected_candidates.unique_candidate is None:
             continue
-        candidate = next(candidate for candidate in selected.collected.candidates
-                         if candidate.candidate_entity == selected.unique_candidate)
+        candidate = next(candidate for candidate in selected_candidates.collected.candidates
+                         if candidate.candidate_entity == selected_candidates.unique_candidate)
         if isinstance(candidate, KeyCandidate):
-            pairs[(entity, selected.unique_candidate)] = candidate
+            pairs[(entity, selected_candidates.unique_candidate)] = candidate
     return pairs
+
+
+def anchor_level(candidate: KeyCandidate) -> NormalizationLevel:
+    """The level of an anchor: the finest level on which its pair is unique."""
+    return candidate.finest_unique_level or candidate.entity_pair.finest_normalization_level()
+
+
+def get_specificity_by_name_anchor(
+        generator: Generator,
+        selected: dict[EntityKey, SelectedCandidates],
+        value_wordsets: dict[Side, frozenset[frozenset[str]]]
+        ) -> dict[EntityPairKey, tuple[AnchorSpecificity, float]] | None:
+    """
+    Per unique pair of a key run over names (compares_names) its specificity
+    and information content against the word sets of all values compared;
+    None: the run does not compare names.
+    """
+    if not compares_names(generator):
+        return None
+    counters = {
+        side: (extension_counter(value_wordsets[side]), len(value_wordsets[side]))
+        for side in SIDES
+        }
+    specificity_by_anchor: dict[EntityPairKey, tuple[AnchorSpecificity, float]] = {}
+    for pair, candidate in unique_key_candidates(selected).items():
+        wordset = anchor_wordset(candidate.entity_pair, anchor_level(candidate))
+        extensions = {side: counters[side][0](wordset) for side in SIDES}
+        specificity = AnchorSpecificity.HEAD if any(extensions.values()) else AnchorSpecificity.SPECIFIC
+        information_content = min(lexical_information_content(extensions[side], counters[side][1]) for side in SIDES)
+        specificity_by_anchor[pair] = (specificity, information_content)
+    return specificity_by_anchor
 
 
 # family, level, specificity, IC
 type RunAnchor = tuple[str, NormalizationLevel, AnchorSpecificity, float | None]
 
 
-def run_anchors(run_name: str, generator: Generator, result: StrategyResult) -> dict[EntityPairKey, RunAnchor]:
+def run_anchors(run_name: str, result: StrategyResult) -> dict[EntityPairKey, RunAnchor]:
     """
     The anchors of one key run with their level,
     specificity and information content.
     """
-    counters = None
-    if compares_names(generator) and result.value_wordsets is not None:
-        counters = {
-            side: (extension_counter(result.value_wordsets[side]),
-                   len(result.value_wordsets[side]))
-            for side in SIDES
-            }
     anchors: dict[EntityPairKey, RunAnchor] = {}
-    for pair, candidate in unique_key_candidates(result).items():
-        level = candidate.finest_unique_level or candidate.entity_pair.finest_normalization_level()
-        if counters is None:
-            anchors[pair] = (run_name, level, AnchorSpecificity.NOT_APPLICABLE, None)
-            continue
-        wordset = anchor_wordset(candidate.entity_pair, level)
-        extensions = {side: counters[side][0](wordset) for side in SIDES}
-        specificity = AnchorSpecificity.HEAD if any(extensions.values()) else AnchorSpecificity.SPECIFIC
-        information_content = min(lexical_information_content(extensions[side], counters[side][1]) for side in SIDES)
-        anchors[pair] = (run_name, level, specificity, information_content)
+    for pair, candidate in unique_key_candidates(result.selected).items():
+        if result.specificity_by_name_anchor is None:
+            specificity, information_content = AnchorSpecificity.NOT_APPLICABLE, None
+        else:
+            specificity, information_content = result.specificity_by_name_anchor[pair]
+        anchors[pair] = (run_name, anchor_level(candidate), specificity, information_content)
     return anchors
 
 
@@ -1083,8 +1103,8 @@ def merge_anchors(
     name_by_run = run_names(run_ensemble, runs)
     found: dict[EntityPairKey, list[RunAnchor]] = defaultdict(list)
     for run_id in run_ensemble.run_ids():
-        generator, result = runs[run_id]
-        for pair, run_anchor in run_anchors(name_by_run[run_id], generator, result).items():
+        _, result = runs[run_id]
+        for pair, run_anchor in run_anchors(name_by_run[run_id], result).items():
             found[pair].append(run_anchor)
 
     partners: dict[EntityKey, set[IRI]] = defaultdict(set)
